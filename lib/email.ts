@@ -60,14 +60,29 @@ export async function sendGoogleEmail(
   }
 }
 
-/** The site's address for links in emails: SITE_URL, else Vercel's production URL, else this request's host. */
+const withScheme = (u: string) => (u.startsWith("http") ? u : `https://${u}`).replace(/\/+$/, "");
+
+/**
+ * The site's address for links in emails: SITE_URL if set, else the address this request came in on, else Vercel's
+ * production URL. The request's own address comes before Vercel's production URL because Vercel stores that URL in
+ * each deployment when it's built: after a domain is renamed it points to an address that no longer exists. On Vercel
+ * a request only reaches the site through one of its own domains, so the host can't be another site's.
+ */
 export async function siteUrl(): Promise<string> {
-  const fixed = process.env.SITE_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL;
-  if (fixed) return (fixed.startsWith("http") ? fixed : `https://${fixed}`).replace(/\/+$/, "");
-  const h = await headers();
-  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
-  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
-  return `${proto}://${host}`;
+  if (process.env.SITE_URL) return withScheme(process.env.SITE_URL);
+  try {
+    const h = await headers();
+    const host = h.get("x-forwarded-host") ?? h.get("host");
+    if (host) {
+      const local = host.startsWith("localhost") || host.startsWith("127.") || host.startsWith("[::1]");
+      const proto = h.get("x-forwarded-proto") ?? (local ? "http" : "https");
+      return `${proto}://${host}`;
+    }
+  } catch {
+    // Not inside a request: fall through.
+  }
+  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return withScheme(process.env.VERCEL_PROJECT_PRODUCTION_URL);
+  return "http://localhost:3000";
 }
 
 const esc = (s: string) =>
