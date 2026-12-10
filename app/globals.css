@@ -313,3 +313,27 @@ footer.site { border-top: 1px solid var(--line); margin-top: 72px; padding: 24px
 .confirm-bar > div { flex: 1 1 320px; }
 .resend { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }
 .resend .notice { margin-top: 8px; }
+
+/* ---------- field guides ---------- */
+.wrap.guide { max-width: 780px; padding-bottom: 48px; }
+.guide > .md { margin-top: 18px; }
+.guide-parts { display: flex; flex-direction: column; gap: 10px; margin-top: 22px; }
+.guide-part { border: 1px solid var(--line-2); border-radius: var(--radius); background: rgba(255, 255, 255, 0.02); }
+.guide-part > summary {
+  list-style: none; cursor: pointer; padding: 14px 18px; display: flex; gap: 12px; align-items: center;
+  justify-content: space-between; flex-wrap: wrap;
+}
+.guide-part > summary::-webkit-details-marker { display: none; }
+.guide-part-title { font-weight: 600; }
+.guide-part-hint { font: 500 12px var(--mono); color: var(--amber); }
+.guide-part[open] .guide-part-hint { display: none; }
+.guide-part[open] > summary { border-bottom: 1px solid var(--line-2); }
+.guide-part-body { padding: 4px 18px 16px; }
+.guide-part-body pre { overflow-x: auto; }
+.guide-foot { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 28px; }
+
+/* ---------- admin: agent search and pages ---------- */
+.agent-search { display: flex; gap: 8px; align-items: center; margin: 0 0 12px; flex-wrap: wrap; }
+.agent-search input { flex: 1 1 260px; max-width: 360px; }
+.pager { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 14px; }
+.warn-list { color: var(--amber); margin-top: 8px; }

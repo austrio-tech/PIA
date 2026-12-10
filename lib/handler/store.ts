@@ -1,7 +1,9 @@
 // The Handler's records: conversations, limits and the on/off switch.
 
 import { getSetting, q } from "../db.ts";
-import { parseMission, type MissionDoc } from "./mission.ts";
+import { PLACEHOLDER } from "../variants/build.ts";
+import { lessonBySlug, studentFiles } from "../variants/store.ts";
+import { parseMission, type MissionDoc, type Part } from "./mission.ts";
 
 export const MAX_QUESTION_CHARS = 3000;
 const HISTORY_MESSAGES = 6; // the last 3 questions and answers, like the CBT / CB-Auto bots
@@ -26,14 +28,47 @@ export async function questionsToday(userId: number): Promise<number> {
 
 const decode = (b64: string | null) => (b64 ? Buffer.from(b64, "base64").toString("utf8") : "");
 
-/** main.py (parsed) and test_main.py of one lesson. */
-export async function lessonSources(lessonId: number): Promise<{ doc: MissionDoc; tests: string } | null> {
-  const rows = await q<{ main: string | null; tests: string | null }>(
-    `select files->>'main.py' as main, files->>'test_main.py' as tests from lessons where id = $1`,
-    [lessonId],
-  );
-  if (!rows[0]?.main) return null;
-  return { doc: parseMission(decode(rows[0].main)), tests: decode(rows[0].tests) };
+/** A lesson template with its placeholders shown as plain names (for listing parts). */
+const plainTemplate = (text: string) => text.replace(PLACEHOLDER, (_all, name: string) => `<${name}>`);
+
+// The Handler sees a SAMPLE agent's copy of the lesson, never the asking student's own values: so it can
+// talk about real Python, but it can't work out this student's answers.
+const SAMPLE_AGENT = "PIA-SAMPLE";
+
+/** main.py (parsed), test_main.py and the field guide of one lesson, as a sample agent would get them. */
+export async function lessonSources(
+  slug: string,
+): Promise<{ doc: MissionDoc; tests: string; guide: string } | null> {
+  const lesson = await lessonBySlug(slug);
+  if (!lesson?.files["main.py"]) return null;
+  const dec = new TextDecoder();
+  const guide = lesson.files["guide.md"] ? dec.decode(lesson.files["guide.md"]) : "";
+  let files = lesson.files;
+  try {
+    files = (await studentFiles(lesson, SAMPLE_AGENT))?.files ?? lesson.files;
+  } catch (e) {
+    console.error(`[handler] couldn't build the sample copy of ${slug}:`, e);
+  }
+  const text = (name: string) => (files[name] ? plainTemplate(dec.decode(files[name])) : "");
+  return { doc: parseMission(text("main.py")), tests: text("test_main.py"), guide };
+}
+
+/** The field-guide section(s) for the parts in focus ("## Lock 3: ..." matches the part with key lock3). */
+export function guideFor(guide: string, focus: Part[]): string {
+  if (!guide || !focus.length) return "";
+  const keys = new Set(focus.map((p) => p.key));
+  const picked: string[] = [];
+  let current: string[] | null = null;
+  for (const line of guide.replace(/\r\n/g, "\n").split("\n")) {
+    const h = line.match(/^##\s+(.+)$/);
+    if (h) {
+      if (current) picked.push(current.join("\n").trim());
+      const key = h[1].split(":")[0].trim().toLowerCase().replace(/^the\s+/, "").replace(/\s+/g, "");
+      current = keys.has(key) ? [line] : null;
+    } else if (current) current.push(line);
+  }
+  if (current) picked.push(current.join("\n").trim());
+  return picked.join("\n\n");
 }
 
 /** The parts (locks, stations...) of several lessons, for the "which part?" picker. */
@@ -44,7 +79,8 @@ export async function lessonParts(lessonIds: number[]): Promise<Record<number, {
     [lessonIds],
   );
   const out: Record<number, { key: string; label: string }[]> = {};
-  for (const r of rows) out[r.id] = parseMission(decode(r.main)).parts.map((p) => ({ key: p.key, label: p.label }));
+  for (const r of rows)
+    out[r.id] = parseMission(plainTemplate(decode(r.main))).parts.map((p) => ({ key: p.key, label: p.label }));
   return out;
 }
 

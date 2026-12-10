@@ -2,7 +2,7 @@ import { requireAdmin } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
 import { pad2, rankFor, sequentialUnlock } from "@/lib/progress.ts";
 import { setPublished, setSequential } from "@/app/actions/admin.ts";
-import { DeleteLessonForm, ResetPasswordForm, UploadPanel } from "@/components/AdminForms.tsx";
+import { DeleteLessonForm, GeneratorPanel, ResetPasswordForm, UploadPanel } from "@/components/AdminForms.tsx";
 import { setHandlerEnabled } from "@/app/actions/handler.ts";
 import { handlerConfigured } from "@/lib/handler/llm.ts";
 import { emailConfigured } from "@/lib/email.ts";
@@ -16,9 +16,15 @@ const fmt = (d: string | null) =>
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-export default async function AdminPage() {
+const PAGE_SIZE = 50;
+
+export default async function AdminPage({ searchParams }: { searchParams: Promise<{ q?: string; page?: string }> }) {
   await requireAdmin();
-  const [lessons, agents, sequential] = await Promise.all([
+  const sp = await searchParams;
+  const search = (sp.q ?? "").trim().slice(0, 100);
+  const page = Math.max(1, Math.floor(Number(sp.page) || 1));
+  const like = `%${search.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+  const [lessons, agents, agentCount, generators, sequential] = await Promise.all([
     q<{
       slug: string; number: number; title: string; topic: string; published: boolean;
       file_count: number; total_bytes: number; updated_at: string; downloads: number; completions: number;
@@ -28,21 +34,37 @@ export default async function AdminPage() {
               (select count(*)::int from completions c where c.lesson_id = l.id) as completions
          from lessons l order by l.number, l.slug`,
     ),
+    // One page of agents at a time, so the page stays fast with any number of students.
     q<{
       id: number; codename: string; email: string; agent_id: string; created_at: string;
       last_seen_at: string | null; done: number; last_mission: number | null; verified: boolean;
     }>(
       `select u.id, u.codename, u.email, u.agent_id, u.created_at, u.last_seen_at,
               (u.email_verified_at is not null) as verified,
-              count(c.lesson_id)::int as done,
-              max(l.number) as last_mission
+              (select count(*)::int from completions c where c.user_id = u.id) as done,
+              (select max(l.number) from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id) as last_mission
          from users u
-         left join completions c on c.user_id = u.id
-         left join lessons l on l.id = c.lesson_id
-        group by u.id order by u.created_at desc`,
+        where $1 = '' or u.codename ilike $2 or u.email ilike $2 or u.agent_id ilike $2
+        order by u.created_at desc
+        limit ${PAGE_SIZE} offset $3`,
+      [search, like, (page - 1) * PAGE_SIZE],
+    ),
+    q<{ n: number }>(
+      `select count(*)::int as n from users u
+        where $1 = '' or u.codename ilike $2 or u.email ilike $2 or u.agent_id ilike $2`,
+      [search, like],
+    ),
+    q<{ slug: string; versions: number[]; newest_at: string }>(
+      `select slug, array_agg(version order by version desc) as versions, max(created_at) as newest_at
+         from lesson_generators group by slug`,
     ),
     sequentialUnlock(),
   ]);
+  const totalAgents = agentCount[0]?.n ?? 0;
+  const pages = Math.max(1, Math.ceil(totalAgents / PAGE_SIZE));
+  const genBySlug = new Map(generators.map((g) => [g.slug, g]));
+  const orphanGenerators = generators.filter((g) => !lessons.some((l) => l.slug === g.slug));
+  const pageLink = (p: number) => `/admin?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(p) })}#agents`;
   const [handlerOn, chats, chatStats] = await Promise.all([
     handlerEnabled(),
     q<{
@@ -74,13 +96,29 @@ export default async function AdminPage() {
         <div className="eyebrow">Instructor</div>
         <h1 style={{ fontSize: 36, marginTop: 8 }}>Mission control</h1>
         <p className="muted">
-          {lessons.length} lessons ({published} published) / {agents.length} {agents.length === 1 ? "agent" : "agents"} enlisted
+          {lessons.length} lessons ({published} published) / {totalAgents} {totalAgents === 1 ? "agent" : "agents"} enlisted
         </p>
       </div>
 
       <section className="section">
         <div className="section-head"><h2>Upload lessons</h2></div>
         <div className="panel"><UploadPanel /></div>
+      </section>
+
+      <section className="section">
+        <div className="section-head"><h2>Answer generators</h2></div>
+        <div className="panel">
+          <p className="muted small" style={{ marginTop: 0 }}>
+            Every student gets their own values. A lesson&apos;s generator makes them, and works out the right answers,
+            so it stays here and is never downloaded. A lesson can&apos;t be downloaded until its generator is uploaded.
+          </p>
+          <GeneratorPanel />
+          {orphanGenerators.length > 0 && (
+            <p className="small muted" style={{ marginBottom: 0 }}>
+              Generators without an uploaded lesson: {orphanGenerators.map((g) => g.slug).join(", ")}
+            </p>
+          )}
+        </div>
       </section>
 
       <section className="section">
@@ -91,10 +129,12 @@ export default async function AdminPage() {
           ) : (
             <table>
               <thead>
-                <tr><th>#</th><th>Mission</th><th>Files</th><th>Downloads</th><th>Completed</th><th>Status</th><th /></tr>
+                <tr><th>#</th><th>Mission</th><th>Files</th><th>Values</th><th>Downloads</th><th>Completed</th><th>Status</th><th /></tr>
               </thead>
               <tbody>
-                {lessons.map((l) => (
+                {lessons.map((l) => {
+                  const gen = genBySlug.get(l.slug);
+                  return (
                   <tr key={l.slug}>
                     <td className="mono">{pad2(l.number)}</td>
                     <td>
@@ -102,6 +142,10 @@ export default async function AdminPage() {
                       <span className="sub">{l.slug} / updated {fmt(l.updated_at)}</span>
                     </td>
                     <td className="mono">{l.file_count} / {Math.round(l.total_bytes / 1024)} KB</td>
+                    <td className="mono">
+                      {gen ? `v${gen.versions[0]}` : <span className="msg-tag warn">missing</span>}
+                      {gen && gen.versions.length > 1 && <span className="sub">older: v{gen.versions.slice(1).join(", v")}</span>}
+                    </td>
                     <td className="mono">{l.downloads}</td>
                     <td className="mono">{l.completions}</td>
                     <td>
@@ -114,11 +158,13 @@ export default async function AdminPage() {
                     <td>
                       <div className="row-actions">
                         <a className="btn btn-small" href={`/api/lessons/${l.slug}/download`}>Download</a>
+                        <a className="btn btn-small" href={`/guide/${l.slug}`}>Guide</a>
                         <DeleteLessonForm slug={l.slug} />
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -199,11 +245,16 @@ export default async function AdminPage() {
         )}
       </section>
 
-      <section className="section">
+      <section className="section" id="agents">
         <div className="section-head"><h2>Agents</h2></div>
+        <form className="agent-search" action="/admin#agents">
+          <input name="q" type="search" defaultValue={search} placeholder="Codename, email or agent ID" aria-label="Search agents" />
+          <button className="btn btn-small">Search</button>
+          {search && <a className="btn btn-small" href="/admin#agents">Clear</a>}
+        </form>
         <div className="panel table-wrap">
           {agents.length === 0 ? (
-            <p className="muted" style={{ margin: 0 }}>No one has signed up yet.</p>
+            <p className="muted" style={{ margin: 0 }}>{search ? "No agent matches that search." : "No one has signed up yet."}</p>
           ) : (
             <table>
               <thead>
@@ -230,6 +281,15 @@ export default async function AdminPage() {
                 ))}
               </tbody>
             </table>
+          )}
+          {pages > 1 && (
+            <nav className="pager" aria-label="Agent pages">
+              {page > 1 && <a className="btn btn-small" href={pageLink(page - 1)}>Previous</a>}
+              <span className="small muted">
+                Page {page} of {pages} ({totalAgents} agents)
+              </span>
+              {page < pages && <a className="btn btn-small" href={pageLink(page + 1)}>Next</a>}
+            </nav>
           )}
         </div>
       </section>

@@ -28,7 +28,12 @@ export default async function Dashboard({
   const askToConfirm = emailConfigured() && !user.emailVerified;
   const [missions] = await Promise.all([
     missionBoard(user.id, user.isAdmin),
-    q("update users set last_seen_at = now() where id = $1", [user.id]),
+    // At most one write an hour per agent, not one per page view.
+    q(
+      `update users set last_seen_at = now()
+        where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '1 hour')`,
+      [user.id],
+    ),
   ]);
   const done = missions.filter((m) => m.status === "complete").length;
   const total = missions.length;
@@ -88,8 +93,10 @@ export default async function Dashboard({
           <li>Open a terminal <b>inside the mission folder</b> (the one with main.py in it).</li>
           <li>Read the briefing at the top of <code>main.py</code> and fill in the blanks (the <code>...</code>).</li>
           <li>Run <code>python main.py</code> to see your progress, and <code>python -m pytest -v</code> for hints.</li>
+          <li>Stuck? Open the mission&apos;s <b>field guide</b> (one part at a time), or ask the handler.</li>
           <li>When every test passes, pytest prints your <b>debrief code</b> at the bottom. Enter it here.</li>
-          <li>Downloading again gives you a fresh copy, so unzip it somewhere else or you may overwrite your work.</li>
+          <li>Your numbers and words are yours alone: other agents&apos; answers won&apos;t fit your mission.</li>
+          <li>Downloading again gives you the same mission, fresh, so unzip it somewhere else or you may overwrite your work.</li>
         </ol>
       </details>
 
@@ -132,6 +139,7 @@ export default async function Dashboard({
                         href={`/api/lessons/${m.slug}/download`}>
                         {m.downloadedAt ? "Download again" : "Download mission"}
                       </a>
+                      <Link className="btn" href={`/guide/${m.slug}`}>Field guide</Link>
                       {m.status !== "complete" && (
                         <Link className="btn" href={`/handler?mission=${m.slug}`}>Ask the handler</Link>
                       )}

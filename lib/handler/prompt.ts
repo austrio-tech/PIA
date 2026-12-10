@@ -48,8 +48,9 @@ export function buildSystemPrompt(opts: {
   doc: MissionDoc;
   focus: Part[];
   tests: string;
+  guide?: string;
 }): string {
-  const { mission, missionsSoFar, doc, focus, tests } = opts;
+  const { mission, missionsSoFar, doc, focus, tests, guide } = opts;
   const name = `Mission ${pad2(mission.number)} :: ${mission.title}`;
   const sofar = missionsSoFar.map((m) => `- ${pad2(m.number)} ${m.title} (${m.topic})`).join("\n");
   const focusLine = focus.length
@@ -67,10 +68,20 @@ FOCUS: ${focusLine}
 PARTS OF THIS MISSION:
 ${parts}
 
-THE AGENT'S FILE, main.py (the blanks are ...):
+A SAMPLE COPY OF main.py (the blanks are ...). Every agent gets different numbers, words and lists, so the
+values below are NOT this agent's: never treat them as theirs, and never work out an answer from them.
 <<<
 ${doc.body}
 >>>`;
+  if (guide) {
+    out += `
+
+THE MISSION'S FIELD GUIDE FOR THIS PART (the agent can read it on the portal; teach the same way, in your own
+words, one step at a time; its examples use made-up values):
+<<<
+${guide}
+>>>`;
+  }
   if (tests) {
     out += `
 
