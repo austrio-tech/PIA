@@ -1,0 +1,238 @@
+import { requireAdmin } from "@/lib/auth.ts";
+import { q } from "@/lib/db.ts";
+import { pad2, rankFor, sequentialUnlock } from "@/lib/progress.ts";
+import { setPublished, setSequential } from "@/app/actions/admin.ts";
+import { DeleteLessonForm, ResetPasswordForm, UploadPanel } from "@/components/AdminForms.tsx";
+import { setHandlerEnabled } from "@/app/actions/handler.ts";
+import { handlerConfigured } from "@/lib/handler/llm.ts";
+import { emailConfigured } from "@/lib/email.ts";
+import { dailyLimit, handlerEnabled } from "@/lib/handler/store.ts";
+import { Markdown } from "@/components/Markdown.tsx";
+
+export const metadata = { title: "Admin | PIA Agent Portal" };
+
+const fmt = (d: string | null) =>
+  d ? new Date(d).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never";
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export default async function AdminPage() {
+  await requireAdmin();
+  const [lessons, agents, sequential] = await Promise.all([
+    q<{
+      slug: string; number: number; title: string; topic: string; published: boolean;
+      file_count: number; total_bytes: number; updated_at: string; downloads: number; completions: number;
+    }>(
+      `select l.slug, l.number, l.title, l.topic, l.published, l.file_count, l.total_bytes, l.updated_at,
+              (select count(*)::int from downloads d where d.lesson_id = l.id) as downloads,
+              (select count(*)::int from completions c where c.lesson_id = l.id) as completions
+         from lessons l order by l.number, l.slug`,
+    ),
+    q<{
+      id: number; codename: string; email: string; agent_id: string; created_at: string;
+      last_seen_at: string | null; done: number; last_mission: number | null; verified: boolean;
+    }>(
+      `select u.id, u.codename, u.email, u.agent_id, u.created_at, u.last_seen_at,
+              (u.email_verified_at is not null) as verified,
+              count(c.lesson_id)::int as done,
+              max(l.number) as last_mission
+         from users u
+         left join completions c on c.user_id = u.id
+         left join lessons l on l.id = c.lesson_id
+        group by u.id order by u.created_at desc`,
+    ),
+    sequentialUnlock(),
+  ]);
+  const [handlerOn, chats, chatStats] = await Promise.all([
+    handlerEnabled(),
+    q<{
+      id: number; content: string; focus: string; created_at: string; codename: string;
+      number: number | null; reply: string | null; flagged: boolean | null;
+    }>(
+      `select m.id, m.content, m.focus, m.created_at, u.codename, l.number, a.content as reply, a.flagged
+         from chat_messages m
+         join users u on u.id = m.user_id
+         left join lessons l on l.id = m.lesson_id
+         left join chat_messages a on a.reply_to = m.id
+        where m.role = 'user'
+        order by m.id desc limit 30`,
+    ),
+    q<{ today: number; total: number; flagged: number }>(
+      `select count(*) filter (where role = 'user' and created_at > now() - interval '24 hours')::int as today,
+              count(*) filter (where role = 'user')::int as total,
+              count(*) filter (where role = 'assistant' and flagged)::int as flagged
+         from chat_messages`,
+    ),
+  ]);
+  const keySet = handlerConfigured();
+  const emailOn = emailConfigured();
+  const published = lessons.filter((l) => l.published).length;
+
+  return (
+    <div className="wrap">
+      <div style={{ marginTop: 36 }}>
+        <div className="eyebrow">Instructor</div>
+        <h1 style={{ fontSize: 36, marginTop: 8 }}>Mission control</h1>
+        <p className="muted">
+          {lessons.length} lessons ({published} published) / {agents.length} {agents.length === 1 ? "agent" : "agents"} enlisted
+        </p>
+      </div>
+
+      <section className="section">
+        <div className="section-head"><h2>Upload lessons</h2></div>
+        <div className="panel"><UploadPanel /></div>
+      </section>
+
+      <section className="section">
+        <div className="section-head"><h2>Lessons</h2></div>
+        <div className="panel table-wrap">
+          {lessons.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>No lessons yet. Upload one above.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr><th>#</th><th>Mission</th><th>Files</th><th>Downloads</th><th>Completed</th><th>Status</th><th /></tr>
+              </thead>
+              <tbody>
+                {lessons.map((l) => (
+                  <tr key={l.slug}>
+                    <td className="mono">{pad2(l.number)}</td>
+                    <td>
+                      {l.title}
+                      <span className="sub">{l.slug} / updated {fmt(l.updated_at)}</span>
+                    </td>
+                    <td className="mono">{l.file_count} / {Math.round(l.total_bytes / 1024)} KB</td>
+                    <td className="mono">{l.downloads}</td>
+                    <td className="mono">{l.completions}</td>
+                    <td>
+                      <form action={setPublished}>
+                        <input type="hidden" name="slug" value={l.slug} />
+                        <input type="hidden" name="published" value={String(!l.published)} />
+                        <button className="btn btn-small">{l.published ? "Published: hide" : "Hidden: publish"}</button>
+                      </form>
+                    </td>
+                    <td>
+                      <div className="row-actions">
+                        <a className="btn btn-small" href={`/api/lessons/${l.slug}/download`}>Download</a>
+                        <DeleteLessonForm slug={l.slug} />
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head"><h2>Settings</h2></div>
+        <div className="panel settings-row">
+          <div>
+            <h3>Unlock missions in order</h3>
+            <p className="muted small" style={{ margin: "6px 0 0" }}>
+              {sequential
+                ? "On: a student must log a mission's debrief code before the next one opens."
+                : "Off: every published mission is open to everyone."}
+            </p>
+          </div>
+          <form action={setSequential}>
+            <input type="hidden" name="value" value={String(!sequential)} />
+            <button className="btn">{sequential ? "Turn off" : "Turn on"}</button>
+          </form>
+        </div>
+      </section>
+
+      <section className="section">
+        <div className="section-head"><h2>Handler (chatbot)</h2></div>
+        <div className="panel settings-row">
+          <div>
+            <h3>{!keySet ? "Not set up" : handlerOn ? "On duty" : "Off duty"}</h3>
+            <p className="muted small" style={{ margin: "6px 0 0" }}>
+              {!keySet
+                ? "Set OPENROUTER_API_KEY in Vercel (see the README) and redeploy to switch the handler on."
+                : handlerOn
+                  ? `Students can ask for hints (up to ${dailyLimit()} questions a day each). It never gives answers.`
+                  : "Students can't use it right now. You still can, to test it."}
+              {" "}{plural(chatStats[0]?.today ?? 0, "question")} in the last 24 hours, {chatStats[0]?.total ?? 0} in all
+              {chatStats[0]?.flagged ? `, ${chatStats[0].flagged} with an answer blanked out` : ""}.
+            </p>
+          </div>
+          <form action={setHandlerEnabled}>
+            <input type="hidden" name="value" value={String(!handlerOn)} />
+            <button className="btn">{handlerOn ? "Switch off" : "Switch on"}</button>
+          </form>
+        </div>
+        {chats.length > 0 && (
+          <div className="panel table-wrap" style={{ marginTop: 14 }}>
+            <table>
+              <thead>
+                <tr><th>When</th><th>Agent</th><th>Question and reply</th></tr>
+              </thead>
+              <tbody>
+                {chats.map((c) => (
+                  <tr key={c.id}>
+                    <td className="small">{fmt(c.created_at)}</td>
+                    <td>
+                      {c.codename}
+                      <span className="sub">
+                        {c.number !== null ? `mission ${pad2(c.number)}` : "mission removed"}
+                        {c.focus ? ` / ${c.focus}` : ""}
+                      </span>
+                    </td>
+                    <td className="chat-cell">
+                      <div className="plain">{c.content.length > 400 ? c.content.slice(0, 400) + "..." : c.content}</div>
+                      {c.reply && (
+                        <details>
+                          <summary>
+                            Handler&apos;s reply{c.flagged ? <span className="msg-tag warn">answer blanked out</span> : null}
+                          </summary>
+                          <Markdown text={c.reply} />
+                        </details>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="section">
+        <div className="section-head"><h2>Agents</h2></div>
+        <div className="panel table-wrap">
+          {agents.length === 0 ? (
+            <p className="muted" style={{ margin: 0 }}>No one has signed up yet.</p>
+          ) : (
+            <table>
+              <thead>
+                <tr><th>Agent</th><th>Progress</th><th>Joined</th><th>Last seen</th><th /></tr>
+              </thead>
+              <tbody>
+                {agents.map((a) => (
+                  <tr key={a.id}>
+                    <td>
+                      {a.codename}
+                      <span className="sub">
+                        {a.agent_id} / {a.email}
+                        {emailOn && (a.verified ? " / confirmed" : " / not confirmed")}
+                      </span>
+                    </td>
+                    <td>
+                      {a.done} of {published} / {rankFor(a.done).name}
+                      {a.last_mission !== null && <span className="sub">furthest: mission {pad2(a.last_mission)}</span>}
+                    </td>
+                    <td className="small">{fmt(a.created_at)}</td>
+                    <td className="small">{fmt(a.last_seen_at)}</td>
+                    <td><ResetPasswordForm userId={a.id} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

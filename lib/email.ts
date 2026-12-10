@@ -1,0 +1,116 @@
+// Sending email through the instructor's Google Apps Script web app: a port of
+// the send_google_email() helper from their Python app. The script receives
+// { token, to, subject, body (HTML), name, attachments } and answers with text
+// containing "Success" when the mail went out.
+//
+//   GOOGLE_SCRIPT_URL  the script's web-app URL (.../exec)
+//   EMAIL_TOKEN        the shared secret the script checks
+//   EMAIL_FROM_NAME    the "From" name (default "PIA Agent Portal")
+
+import { headers } from "next/headers";
+
+export type EmailAttachment = { fileName: string; mimeType: string; data: Uint8Array };
+export type EmailResult = { success: boolean; message: string };
+
+export function emailConfigured(): boolean {
+  return Boolean(process.env.GOOGLE_SCRIPT_URL && process.env.EMAIL_TOKEN);
+}
+
+export async function sendGoogleEmail(
+  to: string | string[],
+  subject: string,
+  htmlBody: string,
+  attachments: EmailAttachment[] = [],
+): Promise<EmailResult> {
+  const url = process.env.GOOGLE_SCRIPT_URL;
+  const token = process.env.EMAIL_TOKEN;
+  if (!url || !token) return { success: false, message: "Email is not set up (GOOGLE_SCRIPT_URL / EMAIL_TOKEN)." };
+
+  const recipients = Array.isArray(to) ? to.join(",") : to;
+  const payload = {
+    token,
+    to: recipients,
+    subject,
+    body: htmlBody,
+    name: process.env.EMAIL_FROM_NAME || "PIA Agent Portal",
+    attachments: attachments.map((a) => ({
+      fileName: a.fileName,
+      mimeType: a.mimeType || "application/octet-stream",
+      content: Buffer.from(a.data).toString("base64"),
+    })),
+  };
+
+  try {
+    // Apps Script answers a POST with a redirect to the result; fetch follows it, like requests does.
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      redirect: "follow",
+      signal: AbortSignal.timeout(20_000),
+    });
+    const text = await res.text();
+    if (text.includes("Success")) {
+      const n = recipients.split(",").length;
+      return { success: true, message: `Email sent to ${n} recipient(s)` };
+    }
+    return { success: false, message: `Script error: ${text.slice(0, 300)}` };
+  } catch (e) {
+    return { success: false, message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** The site's address for links in emails: SITE_URL, else Vercel's production URL, else this request's host. */
+export async function siteUrl(): Promise<string> {
+  const fixed = process.env.SITE_URL || process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  if (fixed) return (fixed.startsWith("http") ? fixed : `https://${fixed}`).replace(/\/+$/, "");
+  const h = await headers();
+  const host = h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000";
+  const proto = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") || host.startsWith("127.") ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** A plain, email-client-safe layout: inline styles, one button, the link spelled out too. */
+function layout(opts: { heading: string; lines: string[]; button: string; link: string; footer: string }): string {
+  const p = (t: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#1f2933">${t}</p>`;
+  return `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:Segoe UI,Helvetica,Arial,sans-serif">
+<div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:10px;border:1px solid #e5e7eb;padding:28px">
+<div style="font:700 12px Consolas,monospace;letter-spacing:2px;color:#b7791f;margin-bottom:10px">PYTHON INTELLIGENCE AGENCY</div>
+<h1 style="margin:0 0 16px;font-size:22px;color:#111827">${opts.heading}</h1>
+${opts.lines.map(p).join("\n")}
+<p style="margin:22px 0"><a href="${esc(opts.link)}" style="display:inline-block;background:#f2b33d;color:#1a1305;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px">${opts.button}</a></p>
+<p style="margin:0 0 14px;font-size:13px;color:#6b7280">Or paste this link into your browser:<br><span style="word-break:break-all">${esc(opts.link)}</span></p>
+<p style="margin:18px 0 0;font-size:13px;color:#6b7280">${opts.footer}</p>
+</div></body></html>`;
+}
+
+export function verifyEmailMessage(codename: string, link: string) {
+  return {
+    subject: "Confirm your email for the PIA Agent Portal",
+    html: layout({
+      heading: `Welcome aboard, ${esc(codename)}.`,
+      lines: [
+        "Confirm this is your email address, so you can reset your password yourself if you ever forget it.",
+      ],
+      button: "Confirm my email",
+      link,
+      footer: "The link works for 3 days. If you didn't join the Agency, ignore this email.",
+    }),
+  };
+}
+
+export function resetEmailMessage(codename: string, link: string) {
+  return {
+    subject: "Reset your PIA Agent Portal password",
+    html: layout({
+      heading: `Password reset for ${esc(codename)}`,
+      lines: ["Someone (hopefully you) asked to reset your password. Choose a new one here:"],
+      button: "Choose a new password",
+      link,
+      footer: "The link works for 1 hour and only once. If you didn't ask for this, ignore this email: your password stays the same.",
+    }),
+  };
+}

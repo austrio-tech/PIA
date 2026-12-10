@@ -1,0 +1,7 @@
+# Never upload secrets or local data with `npx vercel` (set the values in Vercel's Environment Variables instead).
+.env
+.env*.local
+.data/
+node_modules/
+.next/
+*.tsbuildinfo

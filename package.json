@@ -1,0 +1,28 @@
+{
+  "name": "pia-agent-portal",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "check:debrief": "node scripts/check-debrief.mjs ../lessons ../_instructor/solutions",
+    "check:handler": "node scripts/check-handler.mjs ../lessons"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "fflate": "^0.8.4",
+    "next": "^16.5.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^7.0.2"
+  }
+}
