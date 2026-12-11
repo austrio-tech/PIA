@@ -1,7 +1,9 @@
 import { requireAdmin } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
 import { pad2, rankFor, sequentialUnlock } from "@/lib/progress.ts";
-import { setPublished, setSequential } from "@/app/actions/admin.ts";
+import { TIERS, pointsSql, tierOf } from "@/lib/difficulty.ts";
+import { emailStats } from "@/lib/accountEmail.ts";
+import { setDifficulty, setPublished, setSequential } from "@/app/actions/admin.ts";
 import { DeleteLessonForm, GeneratorPanel, ResetPasswordForm, UploadPanel } from "@/components/AdminForms.tsx";
 import { setHandlerEnabled } from "@/app/actions/handler.ts";
 import { handlerConfigured } from "@/lib/handler/llm.ts";
@@ -26,10 +28,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const like = `%${search.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
   const [lessons, agents, agentCount, generators, sequential] = await Promise.all([
     q<{
-      slug: string; number: number; title: string; topic: string; published: boolean;
+      slug: string; number: number; title: string; topic: string; published: boolean; difficulty: string;
       file_count: number; total_bytes: number; updated_at: string; downloads: number; completions: number;
     }>(
-      `select l.slug, l.number, l.title, l.topic, l.published, l.file_count, l.total_bytes, l.updated_at,
+      `select l.slug, l.number, l.title, l.topic, l.published, l.difficulty, l.file_count, l.total_bytes, l.updated_at,
               (select count(*)::int from downloads d where d.lesson_id = l.id) as downloads,
               (select count(*)::int from completions c where c.lesson_id = l.id) as completions
          from lessons l order by l.number, l.slug`,
@@ -37,11 +39,15 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     // One page of agents at a time, so the page stays fast with any number of students.
     q<{
       id: number; codename: string; email: string; agent_id: string; created_at: string;
-      last_seen_at: string | null; done: number; last_mission: number | null; verified: boolean;
+      last_seen_at: string | null; done: number; points: number; followers: number; last_mission: number | null;
+      verified: boolean;
     }>(
       `select u.id, u.codename, u.email, u.agent_id, u.created_at, u.last_seen_at,
               (u.email_verified_at is not null) as verified,
               (select count(*)::int from completions c where c.user_id = u.id) as done,
+              (select coalesce(sum(${pointsSql("l")}), 0)::int
+                 from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id) as points,
+              (select count(*)::int from follows f where f.followee_id = u.id) as followers,
               (select max(l.number) from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id) as last_mission
          from users u
         where $1 = '' or u.codename ilike $2 or u.email ilike $2 or u.agent_id ilike $2
@@ -65,7 +71,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const genBySlug = new Map(generators.map((g) => [g.slug, g]));
   const orphanGenerators = generators.filter((g) => !lessons.some((l) => l.slug === g.slug));
   const pageLink = (p: number) => `/admin?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(p) })}#agents`;
-  const [handlerOn, chats, chatStats] = await Promise.all([
+  const [handlerOn, chats, chatStats, mail] = await Promise.all([
     handlerEnabled(),
     q<{
       id: number; content: string; focus: string; created_at: string; codename: string;
@@ -85,6 +91,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
               count(*) filter (where role = 'assistant' and flagged)::int as flagged
          from chat_messages`,
     ),
+    emailStats(),
   ]);
   const keySet = handlerConfigured();
   const emailOn = emailConfigured();
@@ -129,7 +136,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           ) : (
             <table>
               <thead>
-                <tr><th>#</th><th>Mission</th><th>Files</th><th>Values</th><th>Downloads</th><th>Completed</th><th>Status</th><th /></tr>
+                <tr><th>#</th><th>Mission and level</th><th>Files</th><th>Values</th><th>Downloads</th><th>Completed</th><th>Status</th><th /></tr>
               </thead>
               <tbody>
                 {lessons.map((l) => {
@@ -140,8 +147,18 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                     <td>
                       {l.title}
                       <span className="sub">{l.slug} / updated {fmt(l.updated_at)}</span>
+                      {/* keyed on the saved level: React resets a form after its action, and would show the old one */}
+                      <form key={`${l.slug}-${l.difficulty}`} action={setDifficulty} className="level-form">
+                        <input type="hidden" name="slug" value={l.slug} />
+                        <select name="difficulty" defaultValue={tierOf(l.difficulty).key} aria-label={`Level of ${l.slug}`}>
+                          {TIERS.map((t) => (
+                            <option key={t.key} value={t.key}>{t.name} ({t.points})</option>
+                          ))}
+                        </select>
+                        <button className="btn btn-small">Set level</button>
+                      </form>
                     </td>
-                    <td className="mono">{l.file_count} / {Math.round(l.total_bytes / 1024)} KB</td>
+                    <td className="mono nowrap">{l.file_count} / {Math.round(l.total_bytes / 1024)} KB</td>
                     <td className="mono">
                       {gen ? `v${gen.versions[0]}` : <span className="msg-tag warn">missing</span>}
                       {gen && gen.versions.length > 1 && <span className="sub">older: v{gen.versions.slice(1).join(", v")}</span>}
@@ -178,7 +195,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             <h3>Unlock missions in order</h3>
             <p className="muted small" style={{ margin: "6px 0 0" }}>
               {sequential
-                ? "On: a student must log a mission's debrief code before the next one opens."
+                ? "On: inside each level, a student must log a mission's debrief code before the next one opens. " +
+                  "The first mission of every level is always open."
                 : "Off: every published mission is open to everyone."}
             </p>
           </div>
@@ -188,6 +206,27 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           </form>
         </div>
       </section>
+
+      {emailOn && (
+        <section className="section">
+          <div className="section-head"><h2>Email</h2></div>
+          <div className="panel">
+            <h3>
+              {mail.sent} of {mail.limit} emails in the last 24 hours
+            </h3>
+            <div className="bar" style={{ margin: "10px 0" }} aria-hidden="true">
+              <span style={{ width: `${Math.min(100, Math.round((mail.sent / mail.limit) * 100))}%` }} />
+            </div>
+            <p className="muted small" style={{ margin: 0 }}>
+              Confirm and password links always go. Welcome emails and your new-agent notices stop when 10% of the
+              day is left, follow emails at 30% (and at most 20 per promotion), so links never run out.
+              {(mail.skippedNotices > 0 || mail.skippedFollows > 0) &&
+                ` Held back today: ${plural(mail.skippedNotices, "notice")}, ${plural(mail.skippedFollows, "follow email")}.`}
+              {" "}Set <code>EMAIL_DAILY_LIMIT</code> to change the limit (about 100 a day on a personal Gmail).
+            </p>
+          </div>
+        </section>
+      )}
 
       <section className="section">
         <div className="section-head"><h2>Handler (chatbot)</h2></div>
@@ -249,7 +288,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         <div className="section-head"><h2>Agents</h2></div>
         <form className="agent-search" action="/admin#agents">
           <input name="q" type="search" defaultValue={search} placeholder="Codename, email or agent ID" aria-label="Search agents" />
-          <button className="btn btn-small">Search</button>
+          <button className="btn btn-small btn-primary">Search</button>
           {search && <a className="btn btn-small" href="/admin#agents">Clear</a>}
         </form>
         <div className="panel table-wrap">
@@ -264,15 +303,18 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                 {agents.map((a) => (
                   <tr key={a.id}>
                     <td>
-                      {a.codename}
+                      <a href={`/agents/${a.agent_id}`}>{a.codename}</a>
                       <span className="sub">
                         {a.agent_id} / {a.email}
                         {emailOn && (a.verified ? " / confirmed" : " / not confirmed")}
                       </span>
                     </td>
                     <td>
-                      {a.done} of {published} / {rankFor(a.done).name}
-                      {a.last_mission !== null && <span className="sub">furthest: mission {pad2(a.last_mission)}</span>}
+                      {rankFor(a.points).name} / {a.points} pts
+                      <span className="sub">
+                        {a.done} of {published} missions / {plural(a.followers, "follower")}
+                        {a.last_mission !== null && ` / furthest: ${pad2(a.last_mission)}`}
+                      </span>
                     </td>
                     <td className="small">{fmt(a.created_at)}</td>
                     <td className="small">{fmt(a.last_seen_at)}</td>

@@ -21,7 +21,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
   if (!user.isAdmin) {
     const mission = (await missionBoard(user.id)).find((m) => m.slug === slug);
     if (!mission || mission.status === "locked") {
-      return new Response("This mission is still locked. Finish the one before it first.", { status: 403 });
+      return new Response("This mission is still locked. Finish the one before it in the same level first.", { status: 403 });
     }
   }
 

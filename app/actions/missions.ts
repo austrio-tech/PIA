@@ -1,11 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { q } from "@/lib/db.ts";
 import { recentAttempts, recordAttempt, requireUser } from "@/lib/auth.ts";
 import { codesMatch, normalizeCode } from "@/lib/debrief.ts";
-import { missionBoard, pad2, rankFor } from "@/lib/progress.ts";
+import { boardPoints, missionBoard, pad2, rankFor } from "@/lib/progress.ts";
 import { expectedCodes } from "@/lib/variants/store.ts";
+import { notifyFollowers } from "@/lib/accountEmail.ts";
+import { emailConfigured } from "@/lib/email.ts";
 import type { FormState } from "./auth.ts";
 
 const MAX_WRONG_PER_HOUR = 12;
@@ -40,12 +43,28 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
     };
   }
 
-  const before = board.filter((m) => m.status === "complete").length;
-  await q("insert into completions (user_id, lesson_id) values ($1, $2) on conflict do nothing", [user.id, mission.id]);
+  const logged = await q("insert into completions (user_id, lesson_id) values ($1, $2) on conflict do nothing returning 1", [
+    user.id,
+    mission.id,
+  ]);
   revalidatePath("/dashboard");
+  if (!logged.length) return { ok: "This mission is already logged." }; // a second tab got there first
 
+  const before = boardPoints(board);
   const oldRank = rankFor(before);
-  const newRank = rankFor(before + 1);
-  const promo = newRank.name !== oldRank.name ? ` Promotion: you are now a ${newRank.name}.` : "";
-  return { ok: `Mission ${pad2(mission.number)} logged.${promo}` };
+  const newRank = rankFor(before + mission.points);
+  let promo = "";
+  if (newRank.name !== oldRank.name) {
+    promo = ` Promotion: you are now a ${newRank.name}.`;
+    const row = await q<{ id: number }>("insert into rank_ups (user_id, rank, points) values ($1, $2, $3) returning id", [
+      user.id,
+      newRank.name,
+      newRank.points,
+    ]);
+    if (emailConfigured()) {
+      const agent = { id: user.id, codename: user.codename, agentId: user.agent_id };
+      after(() => notifyFollowers(row[0].id, agent, newRank.name, newRank.points));
+    }
+  }
+  return { ok: `Mission ${pad2(mission.number)} logged: +${mission.points} pts.${promo}` };
 }

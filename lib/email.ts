@@ -8,6 +8,7 @@
 //   EMAIL_FROM_NAME    the "From" name (default "PIA Agent Portal")
 
 import { headers } from "next/headers";
+import { TIERS } from "./difficulty.ts";
 
 export type EmailAttachment = { fileName: string; mimeType: string; data: Uint8Array };
 export type EmailResult = { success: boolean; message: string };
@@ -113,6 +114,54 @@ export function verifyEmailMessage(codename: string, link: string) {
       button: "Confirm my email",
       link,
       footer: "The link works for 3 days. If you didn't join the Agency, ignore this email.",
+    }),
+  };
+}
+
+export function welcomeEmailMessage(codename: string, agentId: string, link: string) {
+  return {
+    subject: `Welcome to the Agency, ${codename}`,
+    html: layout({
+      heading: `You're in, ${esc(codename)}.`,
+      lines: [
+        `Your email is confirmed and your agent number is <b>${esc(agentId)}</b>.`,
+        "Each mission is a small Python program to finish: download it, fill in the blanks until every test passes, " +
+          "then enter the debrief code pytest prints. The payoff is built from your own code.",
+        `Missions come in six levels: ${TIERS.map((t) => `${t.name} (${t.points} pts)`).join(", ")}. ` +
+          "Start at any level you like. Points raise your rank.",
+      ],
+      button: "Open my missions",
+      link,
+      footer: "Stuck on a mission? Every one has a field guide, and the Handler gives hints (never answers).",
+    }),
+  };
+}
+
+export function newAgentAdminMessage(a: { codename: string; agentId: string; email: string; total: number; link: string }) {
+  return {
+    subject: `New agent: ${a.codename} (${a.agentId})`,
+    html: layout({
+      heading: "A new agent joined",
+      lines: [
+        `<b>${esc(a.codename)}</b>, agent ${esc(a.agentId)}, signed up with ${esc(a.email)}.`,
+        `${a.total} agent${a.total === 1 ? "" : "s"} enlisted so far.`,
+      ],
+      button: "Open the Admin page",
+      link: a.link,
+      footer: "You get this because your address is in ADMIN_EMAILS.",
+    }),
+  };
+}
+
+export function promotionMessage(p: { codename: string; rank: string; points: number; link: string; settings: string }) {
+  return {
+    subject: `${p.codename} is now a ${p.rank}`,
+    html: layout({
+      heading: `${esc(p.codename)} was promoted`,
+      lines: [`An agent you follow reached <b>${esc(p.rank)}</b> with ${p.points} points.`],
+      button: `See ${esc(p.codename)}'s profile`,
+      link: p.link,
+      footer: `You follow ${esc(p.codename)}. To stop these emails, untick them on your Account page: ${esc(p.settings)}`,
     }),
   };
 }

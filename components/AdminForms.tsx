@@ -10,6 +10,7 @@ import {
   type UploadResult,
 } from "@/app/actions/admin.ts";
 import { Notice } from "./AuthForms.tsx";
+import { FilePicker } from "./FilePicker.tsx";
 
 const SKIP = /(^|\/)(__pycache__|\.pytest_cache|\.git|\.venv|venv|__MACOSX)(\/|$)|\.pyc$|\.zip$|(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -26,9 +27,8 @@ export function UploadPanel() {
 
   const total = [...folderFiles, ...zips].reduce((n, f) => n + f.size, 0);
 
-  function onFolder(e: React.ChangeEvent<HTMLInputElement>) {
-    const picked = Array.from(e.target.files ?? []).filter((f) => !SKIP.test(f.webkitRelativePath || f.name));
-    setFolderFiles(picked);
+  function onFolder(files: File[]) {
+    setFolderFiles(files.filter((f) => !SKIP.test(f.webkitRelativePath || f.name)));
     setResult(null);
     setError(null);
   }
@@ -67,30 +67,30 @@ export function UploadPanel() {
             One lesson folder (like <code>01_variables_and_data_types</code>) or the whole <code>lessons</code> folder
             to add or update them all.
           </span>
-          <input
-            ref={(el) => {
-              folderRef.current = el;
-              el?.setAttribute("webkitdirectory", "");
-            }}
-            type="file"
-            multiple
-            onChange={onFolder}
-            aria-label="Lesson folder"
+          <FilePicker
+            inputRef={folderRef}
+            folder
+            files={folderFiles}
+            onPick={onFolder}
+            button="Choose folder"
+            empty="No folder chosen"
+            label="Lesson folder"
           />
         </div>
         <div className="opt">
           <b>Or pick .zip files</b>
           <span className="muted small">A zip of one lesson folder, or of the whole lessons folder.</span>
-          <input
-            ref={zipRef}
-            type="file"
+          <FilePicker
+            inputRef={zipRef}
             accept=".zip"
-            multiple
-            onChange={(e) => {
-              setZips(Array.from(e.target.files ?? []));
+            files={zips}
+            onPick={(files) => {
+              setZips(files);
               setResult(null);
             }}
-            aria-label="Lesson zip files"
+            button="Choose .zip files"
+            empty="No zip chosen"
+            label="Lesson zip files"
           />
         </div>
       </div>
@@ -157,8 +157,8 @@ export function GeneratorPanel() {
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  function onPick(e: React.ChangeEvent<HTMLInputElement>) {
-    setFiles(Array.from(e.target.files ?? []).filter((f) => /\.js$/i.test(f.name)));
+  function onPick(picked: File[]) {
+    setFiles(picked.filter((f) => /\.js$/i.test(f.name)));
     setResult(null);
     setError(null);
   }
@@ -192,15 +192,14 @@ export function GeneratorPanel() {
           <span className="muted small">
             <code>_instructor/generators</code>: one <code>NN_lesson.js</code> per lesson.
           </span>
-          <input
-            ref={(el) => {
-              pickRef.current = el;
-              el?.setAttribute("webkitdirectory", "");
-            }}
-            type="file"
-            multiple
-            onChange={onPick}
-            aria-label="Generators folder"
+          <FilePicker
+            inputRef={pickRef}
+            folder
+            files={files}
+            onPick={onPick}
+            button="Choose folder"
+            empty="No folder chosen"
+            label="Generators folder"
           />
         </div>
       </div>

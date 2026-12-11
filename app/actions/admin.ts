@@ -5,6 +5,7 @@ import { q, setSetting } from "@/lib/db.ts";
 import { hashPassword, requireAdmin, tempPassword } from "@/lib/auth.ts";
 import { cleanPath, expandZips, parseUpload, toBase64Map, type IncomingFile } from "@/lib/lessons.ts";
 import { checkAndStoreGenerator, forgetLesson, missingPlaceholders, type GeneratorCheck } from "@/lib/variants/store.ts";
+import { DEFAULT_TIER, isTier } from "@/lib/difficulty.ts";
 import type { FormState } from "./auth.ts";
 
 export type UploadResult = {
@@ -49,14 +50,17 @@ export async function uploadLessons(fd: FormData): Promise<UploadResult> {
   };
 
   for (const l of parsed.lessons) {
+    // Difficulty: a "Difficulty:" line in main.py sets it; without one, a new lesson is Beginner and an update
+    // keeps whatever was chosen on this page.
     const rows = await q<{ inserted: boolean }>(
-      `insert into lessons (slug, number, title, topic, teaser, published, files, file_count, total_bytes)
-       values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+      `insert into lessons (slug, number, title, topic, teaser, published, files, file_count, total_bytes, difficulty)
+       values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, coalesce($10, '${DEFAULT_TIER}'))
        on conflict (slug) do update set
          number = excluded.number, title = excluded.title, topic = excluded.topic,
          teaser = excluded.teaser, files = excluded.files, file_count = excluded.file_count,
          total_bytes = excluded.total_bytes, updated_at = now(),
-         published = lessons.published or excluded.published
+         published = lessons.published or excluded.published,
+         difficulty = coalesce($10, lessons.difficulty)
        returning (xmax = 0) as inserted`,
       [
         l.slug,
@@ -68,6 +72,7 @@ export async function uploadLessons(fd: FormData): Promise<UploadResult> {
         JSON.stringify(toBase64Map(l.files)),
         Object.keys(l.files).length,
         l.totalBytes,
+        l.difficulty,
       ],
     );
     result.saved.push({ slug: l.slug, title: l.title, isNew: Boolean(rows[0]?.inserted) });
@@ -114,6 +119,15 @@ export async function uploadGenerators(fd: FormData): Promise<GeneratorUploadRes
   }
   refresh();
   return out;
+}
+
+export async function setDifficulty(fd: FormData): Promise<void> {
+  await requireAdmin();
+  const level = String(fd.get("difficulty") ?? "");
+  if (!isTier(level)) return;
+  await q("update lessons set difficulty = $1 where slug = $2", [level, String(fd.get("slug"))]);
+  forgetLesson(String(fd.get("slug")));
+  refresh();
 }
 
 export async function setPublished(fd: FormData): Promise<void> {

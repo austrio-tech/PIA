@@ -8,7 +8,7 @@ import { neon } from "@neondatabase/serverless";
 export type Row = Record<string, unknown>;
 type Runner = (text: string, params: unknown[]) => Promise<Row[]>;
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const DDL = [
   `create table if not exists app_settings (
@@ -108,6 +108,28 @@ const DDL = [
   `create index if not exists chat_messages_created on chat_messages (created_at)`,
   `create index if not exists completions_lesson on completions (lesson_id)`,
   `create index if not exists downloads_lesson on downloads (lesson_id)`,
+  // v5: difficulty levels (points per level live in lib/difficulty.ts), follows, promotions.
+  `alter table lessons add column if not exists difficulty text not null default 'beginner'`,
+  `alter table users add column if not exists notify_follows boolean not null default true`,
+  `create table if not exists follows (
+     follower_id integer not null references users(id) on delete cascade,
+     followee_id integer not null references users(id) on delete cascade,
+     created_at timestamptz not null default now(),
+     primary key (follower_id, followee_id),
+     check (follower_id <> followee_id)
+   )`,
+  `create index if not exists follows_followee on follows (followee_id)`,
+  // One row per promotion: shown to followers on /agents, and counts the follow emails sent or skipped.
+  `create table if not exists rank_ups (
+     id serial primary key,
+     user_id integer not null references users(id) on delete cascade,
+     rank text not null,
+     points integer not null,
+     emails_sent integer not null default 0,
+     emails_skipped integer not null default 0,
+     created_at timestamptz not null default now()
+   )`,
+  `create index if not exists rank_ups_user on rank_ups (user_id, created_at)`,
 ];
 
 async function makeRunner(): Promise<Runner> {

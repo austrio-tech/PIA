@@ -2,6 +2,7 @@
 // either) into lessons ready to store. Pure functions: no database, no Next.
 
 import { unzipSync } from "fflate";
+import { parseTier, type TierKey } from "./difficulty.ts";
 
 export type IncomingFile = { path: string; data: Uint8Array };
 
@@ -11,6 +12,7 @@ export type ParsedLesson = {
   title: string;
   topic: string;
   teaser: string;
+  difficulty: TierKey | null; // from an optional "Difficulty: Easy" line in main.py; null = keep / Beginner
   files: Record<string, Uint8Array>; // path inside the lesson folder -> bytes
   totalBytes: number;
 };
@@ -70,16 +72,19 @@ function titleCase(s: string): string {
     .trim();
 }
 
-/** Mission title, topic and a short teaser from the briefing at the top of main.py. */
+/** Mission title, topic, difficulty and a short teaser from the briefing at the top of main.py. */
 export function readBriefing(mainPy: string, slug: string) {
   const lines = mainPy.replace(/\r\n/g, "\n").split("\n");
   let title = "";
   let topic = "";
+  let difficulty: TierKey | null = null;
   for (const line of lines.slice(0, 15)) {
     const m = line.match(/MISSION\s+\d+\s*::\s*(.+?)\s*$/i);
     if (m && !title) title = titleCase(m[1]);
     const t = line.match(/Topic:\s*(.+?)\s*$/i);
     if (t && !topic) topic = t[1];
+    const d = line.match(/Difficulty:\s*([A-Za-z]+)/i);
+    if (d && !difficulty) difficulty = parseTier(d[1]);
   }
   // Teaser: the first paragraph of comment text after the second "# ===" rule.
   let rules = 0;
@@ -102,7 +107,7 @@ export function readBriefing(mainPy: string, slug: string) {
   const fallback = titleCase(slug.replace(/^\d+_/, "").replace(/_/g, " "));
   let teaser = para.join(" ");
   if (teaser.length > 320) teaser = teaser.slice(0, 317).replace(/\s+\S*$/, "") + "...";
-  return { title: title || fallback, topic: topic || fallback, teaser };
+  return { title: title || fallback, topic: topic || fallback, teaser, difficulty };
 }
 
 /** Group uploaded files into lessons, dropping junk and refusing instructor material. */

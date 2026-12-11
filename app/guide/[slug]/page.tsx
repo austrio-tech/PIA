@@ -40,7 +40,7 @@ export default async function GuidePage({ params }: { params: Promise<{ slug: st
       return (
         <div className="wrap narrow">
           <h1 style={{ marginTop: 40 }}>Classified</h1>
-          <p className="muted">This mission is still locked. Finish the one before it first.</p>
+          <p className="muted">This mission is still locked. Finish the one before it in the same level first.</p>
           <a className="btn" href="/dashboard">Back to the dashboard</a>
         </div>
       );

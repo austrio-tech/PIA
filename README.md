@@ -35,9 +35,21 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
 - **Field guides**: each lesson's `guide.md` is shown at `/guide/<lesson>` to signed-in students who have
   unlocked the mission. Every part is folded away behind "I'm stuck: show me". It teaches with different
   example values, so it never gives anyone's answer. It's never put in the download.
-- **Progress**: ranks go Recruit, Cadet (1), Field Agent (3), Special Agent (6), Senior Agent (10),
-  Section Chief (15), Spymaster (22). By default, missions unlock in order: a mission opens once the one
-  before it is logged. You can turn that off on the Admin page.
+- **Levels and points**: every mission has a level: Beginner (10 points), Easy (15), Intermediate (25),
+  Hard (40), Veteran (60) or Hacker (100) (`lib/difficulty.ts`). Set it with the dropdown on the Admin page,
+  or with a `Difficulty: Easy` line in the briefing at the top of main.py (an upload without one keeps the
+  level you chose). The dashboard has a tab per level, and an agent can start at any level.
+- **Ranks** go by points: Recruit, Cadet (10), Field Agent (30), Special Agent (60), Senior Agent (100),
+  Section Chief (150), Spymaster (220). By default, missions unlock in order **within each level**: the first
+  mission of every level is open, and the next opens once the one before it (in that level) is logged.
+  You can turn that off on the Admin page.
+- **Agents and follows** (`/agents`): there's no list of agents. Search finds one agent by their exact codename
+  or agent ID (40 searches an hour). On a profile (`/agents/PIA-XXXXX`) anyone signed in sees the rank,
+  points, badges and follower count. Only the agent and the admin see who follows them and whom they follow.
+  Followers get an email when the agent is promoted (they can turn that off on the Account page).
+- **Badges**: `components/AgentBadge.tsx` draws the Agency emblem as an SVG; the Account page shows an agent's
+  badges with PNG and SVG downloads. Who earns which badge is still to be decided (`lib/badges.ts`); for now
+  the admin has the Director badge.
 
 ## The Handler (chatbot)
 
@@ -68,6 +80,16 @@ address) and `EMAIL_TOKEN` (the secret your script checks) in `.env.local`, and 
 Variables. The emails are sent from the Google account that owns the script, and Google limits how many it
 sends a day (about 100 for a personal Gmail account). Reset requests are limited to 3 an hour per email
 address and 10 an hour per network address.
+
+What it sends: the confirm-your-email link and password reset links; a welcome email when an agent confirms
+their email; a "new agent joined" email to every `ADMIN_EMAILS` address at each sign-up; and "X was promoted"
+to the followers of an agent who reaches a new rank (one email per follower, to confirmed addresses only).
+
+**Daily budget** (`EMAIL_DAILY_LIMIT`, default 100, counted over the last 24 hours). Confirm and reset links
+always go. Welcome emails and the admin's notices stop when 10% of the budget is left, follow emails at 30%
+(and at most 20 per promotion), so the links students need never run out. Agents can sign in without a
+confirmed email, so a full day never locks anyone out. The Admin page shows the day's count and what was held
+back. Set `EMAIL_DAILY_LIMIT=1500` if the script moves to a Google Workspace account.
 
 **OpenRouter's free limits apply to your whole site, not to each student.** With less than $10 of credit
 bought, the account gets about 50 free-model requests a day. That's enough to try it out, but not for a
@@ -158,7 +180,12 @@ app/admin/page.tsx    lessons, answer generators, settings, the Handler log, age
 lib/db.ts             Neon (production) or embedded PGlite (local); schema auto-created
 lib/auth.ts           scrypt passwords, database sessions, login throttle
 lib/email.ts          Google Apps Script mailer (port of send_google_email) + the email templates
-lib/accountEmail.ts   confirm-email and password-reset links (single-use, only a hash is stored)
+lib/accountEmail.ts   every email the site sends, within the daily budget; confirm and reset links (single-use,
+                      only a hash is stored); welcome, new-agent notice, follow notifications
+lib/difficulty.ts     the six levels and their points
+lib/follows.ts        exact agent search, follows, profiles (who may see the lists)
+lib/badges.ts         who has which badge (components/AgentBadge.tsx draws it, BadgeDownload.tsx saves it)
+app/agents/           agent search, your followers and following, profiles
 app/forgot, app/reset, app/verify-email   the "forgot password" and "confirm email" pages
 lib/lessons.ts        upload parsing and safety checks
 lib/variants/         per-student values: prelude.ts (Python rules + seeded random, shared by the server
@@ -166,7 +193,7 @@ lib/variants/         per-student values: prelude.ts (Python rules + seeded rand
                       one-way checks, sealed pictures), store.ts (lessons + generators, cached; upload checks)
 lib/debrief.ts        debrief codes + the conftest.py template (Python and TypeScript must agree)
 lib/package.ts        builds the download zip
-lib/progress.ts       mission board, unlocking, ranks
+lib/progress.ts       mission board, unlocking within levels, points, ranks
 app/guide/[slug]      the field guide page
 lib/handler/          the Handler: mission.ts (what it may see, focus), prompt.ts (its rules),
                       llm.ts (OpenRouter), guard.ts (blanks out answers), store.ts (database, sample copy)
