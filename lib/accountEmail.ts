@@ -2,9 +2,10 @@
 // notice and follow notifications. A link carries a random token; the database keeps only its SHA-256, so a
 // leaked database can't be used to reset anyone's password.
 //
-// Every email goes through sendMail(), which keeps to a daily budget: the instructor's Apps Script runs on a
-// personal Gmail account (about 100 recipients a day). Confirm and reset links always go; the welcome email and
-// the admin notice stop when 10% of the day's budget is left; follow notifications stop at 30%.
+// Every email goes through sendMail() (or deliver(), for a batch that checked mailRoom() first), which keeps to a
+// daily budget: the instructor's Apps Script runs on a personal Gmail account (about 100 recipients a day). Confirm
+// and reset links always go; the welcome email and the admin notice stop when 10% of the day's budget is left;
+// follow notifications stop at 30%; "new missions" announcements (lib/announce.ts) at 40%.
 
 import { createHash, randomBytes } from "node:crypto";
 import { q } from "./db.ts";
@@ -27,8 +28,8 @@ const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
 // ---------- the daily budget ----------
 
-type MailKind = "essential" | "notice" | "follow";
-const RESERVE: Record<MailKind, number> = { essential: 0, notice: 0.1, follow: 0.3 };
+export type MailKind = "essential" | "notice" | "follow" | "announce";
+const RESERVE: Record<MailKind, number> = { essential: 0, notice: 0.1, follow: 0.3, announce: 0.4 };
 const MAX_FOLLOW_EMAILS_PER_PROMOTION = 20;
 
 export function emailDailyLimit(): number {
@@ -50,17 +51,27 @@ export async function emailStats(): Promise<{ sent: number; limit: number; skipp
 
 type MailResult = EmailResult & { skipped?: boolean };
 
-async function sendMail(kind: MailKind, to: string, subject: string, html: string): Promise<MailResult> {
-  if (kind !== "essential") {
-    const limit = emailDailyLimit();
-    if ((await recentAttempts("mail", "sent", 24 * 60)) >= limit - Math.ceil(limit * RESERVE[kind])) {
-      if (kind === "notice") await recordAttempt("mail-skipped", kind); // follow skips are counted on rank_ups
-      return { success: false, skipped: true, message: "Held back: the day's email budget is nearly used up." };
-    }
-  }
+/** How many more emails of this kind today's budget allows (essential ones always go). */
+export async function mailRoom(kind: MailKind): Promise<number> {
+  if (kind === "essential") return Infinity;
+  const limit = emailDailyLimit();
+  const sent = await recentAttempts("mail", "sent", 24 * 60);
+  return Math.max(0, limit - Math.ceil(limit * RESERVE[kind]) - sent);
+}
+
+/** Send one email to one address and count it. Callers check the budget first (sendMail, or mailRoom for a batch). */
+export async function deliver(to: string, subject: string, html: string): Promise<EmailResult> {
   const res = await sendGoogleEmail(to, subject, html); // one recipient per email: nobody sees anyone else's address
   if (res.success) await recordAttempt("mail", "sent");
   return res;
+}
+
+async function sendMail(kind: MailKind, to: string, subject: string, html: string): Promise<MailResult> {
+  if ((await mailRoom(kind)) <= 0) {
+    if (kind === "notice") await recordAttempt("mail-skipped", kind); // follow skips are counted on rank_ups
+    return { success: false, skipped: true, message: "Held back: the day's email budget is nearly used up." };
+  }
+  return deliver(to, subject, html);
 }
 
 // ---------- link tokens ----------

@@ -47,6 +47,11 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   or agent ID (40 searches an hour). On a profile (`/agents/PIA-XXXXX`) anyone signed in sees the rank,
   points, badges and follower count. Only the agent and the admin see who follows them and whom they follow.
   Followers get an email when the agent is promoted (they can turn that off on the Account page).
+- **New missions**: a lesson's `published_at` is set the first time it goes live (re-uploading a fix, or hiding
+  and showing it, keeps that date). On the dashboard, a banner lists the missions that went live since the
+  agent's last visit, and a NEW tag stays on a mission (and its level tab) for 14 days or until it's downloaded.
+  Once the banner is on screen, the agent counts as having seen those missions. On the Admin page, "Announce new
+  missions" emails each agent who hasn't seen them (see Email below).
 - **Badges**: `components/AgentBadge.tsx` draws the Agency emblem as an SVG; the Account page shows an agent's
   badges with PNG and SVG downloads. Who earns which badge is still to be decided (`lib/badges.ts`); for now
   the admin has the Director badge.
@@ -84,10 +89,17 @@ address and 10 an hour per network address.
 What it sends: the confirm-your-email link and password reset links; a welcome email when an agent confirms
 their email; a "new agent joined" email to every `ADMIN_EMAILS` address at each sign-up; and "X was promoted"
 to the followers of an agent who reaches a new rank (one email per follower, to confirmed addresses only).
+And, only when you press "Announce new missions" on the Admin page (`lib/announce.ts`): one email per agent
+listing the missions that went live since their last visit, with level, points and when each one opens. It
+goes only to agents with a confirmed email who haven't turned it off (Account page), aren't admins, haven't
+seen those missions on the dashboard, haven't had an email about them, and have at least one of them open
+now. Agents still working through earlier missions in that level get nothing. A press sends at most 60;
+pressing again later reaches only the agents still to go. Never BCC: Gmail counts every BCC address against the
+daily limit anyway, and one mistake would show every agent's address to the whole class.
 
 **Daily budget** (`EMAIL_DAILY_LIMIT`, default 100, counted over the last 24 hours). Confirm and reset links
 always go. Welcome emails and the admin's notices stop when 10% of the budget is left, follow emails at 30%
-(and at most 20 per promotion), so the links students need never run out. Agents can sign in without a
+(and at most 20 per promotion), new-mission announcements at 40%, so the links students need never run out. Agents can sign in without a
 confirmed email, so a full day never locks anyone out. The Admin page shows the day's count and what was held
 back. Set `EMAIL_DAILY_LIMIT=1500` if the script moves to a Google Workspace account.
 
@@ -182,6 +194,7 @@ lib/auth.ts           scrypt passwords, database sessions, login throttle
 lib/email.ts          Google Apps Script mailer (port of send_google_email) + the email templates
 lib/accountEmail.ts   every email the site sends, within the daily budget; confirm and reset links (single-use,
                       only a hash is stored); welcome, new-agent notice, follow notifications
+lib/announce.ts       "Announce new missions": who is waiting and hasn't seen the new missions, one email each
 lib/difficulty.ts     the six levels and their points
 lib/follows.ts        exact agent search, follows, profiles (who may see the lists)
 lib/badges.ts         who has which badge (components/AgentBadge.tsx draws it, BadgeDownload.tsx saves it)

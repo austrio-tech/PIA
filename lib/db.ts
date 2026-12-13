@@ -8,7 +8,7 @@ import { neon } from "@neondatabase/serverless";
 export type Row = Record<string, unknown>;
 type Runner = (text: string, params: unknown[]) => Promise<Row[]>;
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const DDL = [
   `create table if not exists app_settings (
@@ -130,6 +130,13 @@ const DDL = [
      created_at timestamptz not null default now()
    )`,
   `create index if not exists rank_ups_user on rank_ups (user_id, created_at)`,
+  // v6: new missions. published_at = when a lesson first went live (null for lessons live before v6: never "new").
+  // missions_seen_at = the agent has seen every mission that went live up to this time (existing agents: the
+  // upgrade; new agents: sign-up). missions_emailed_at = the newest mission their last "new missions" email covered.
+  `alter table lessons add column if not exists published_at timestamptz`,
+  `alter table users add column if not exists missions_seen_at timestamptz not null default now()`,
+  `alter table users add column if not exists missions_emailed_at timestamptz`,
+  `alter table users add column if not exists notify_missions boolean not null default true`,
 ];
 
 async function makeRunner(): Promise<Runner> {

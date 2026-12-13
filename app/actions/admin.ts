@@ -6,6 +6,8 @@ import { hashPassword, requireAdmin, tempPassword } from "@/lib/auth.ts";
 import { cleanPath, expandZips, parseUpload, toBase64Map, type IncomingFile } from "@/lib/lessons.ts";
 import { checkAndStoreGenerator, forgetLesson, missingPlaceholders, type GeneratorCheck } from "@/lib/variants/store.ts";
 import { DEFAULT_TIER, isTier } from "@/lib/difficulty.ts";
+import { announceNewMissions } from "@/lib/announce.ts";
+import { emailConfigured } from "@/lib/email.ts";
 import type { FormState } from "./auth.ts";
 
 export type UploadResult = {
@@ -51,15 +53,17 @@ export async function uploadLessons(fd: FormData): Promise<UploadResult> {
 
   for (const l of parsed.lessons) {
     // Difficulty: a "Difficulty:" line in main.py sets it; without one, a new lesson is Beginner and an update
-    // keeps whatever was chosen on this page.
+    // keeps whatever was chosen on this page. published_at is set once, the first time the lesson goes live, so
+    // re-uploading a fix never makes it "new" again.
     const rows = await q<{ inserted: boolean }>(
-      `insert into lessons (slug, number, title, topic, teaser, published, files, file_count, total_bytes, difficulty)
-       values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, coalesce($10, '${DEFAULT_TIER}'))
+      `insert into lessons (slug, number, title, topic, teaser, published, files, file_count, total_bytes, difficulty, published_at)
+       values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, coalesce($10, '${DEFAULT_TIER}'), case when $6 then now() end)
        on conflict (slug) do update set
          number = excluded.number, title = excluded.title, topic = excluded.topic,
          teaser = excluded.teaser, files = excluded.files, file_count = excluded.file_count,
          total_bytes = excluded.total_bytes, updated_at = now(),
          published = lessons.published or excluded.published,
+         published_at = coalesce(lessons.published_at, case when excluded.published then now() end),
          difficulty = coalesce($10, lessons.difficulty)
        returning (xmax = 0) as inserted`,
       [
@@ -132,7 +136,12 @@ export async function setDifficulty(fd: FormData): Promise<void> {
 
 export async function setPublished(fd: FormData): Promise<void> {
   await requireAdmin();
-  await q("update lessons set published = $1 where slug = $2", [fd.get("published") === "true", String(fd.get("slug"))]);
+  // The first time it goes live sets published_at (see uploadLessons); hiding and showing it again keeps that date.
+  await q(
+    `update lessons set published = $1, published_at = coalesce(published_at, case when $1 then now() end)
+      where slug = $2`,
+    [fd.get("published") === "true", String(fd.get("slug"))],
+  );
   forgetLesson(String(fd.get("slug")));
   refresh();
 }
@@ -146,6 +155,22 @@ export async function deleteLesson(_prev: FormState, fd: FormData): Promise<Form
   forgetLesson(slug);
   refresh();
   return { ok: `Deleted ${slug}.` };
+}
+
+/** "Announce new missions": one email per waiting agent who hasn't seen the new missions (see lib/announce.ts). */
+export async function announceMissions(_prev: FormState): Promise<FormState> {
+  await requireAdmin();
+  if (!emailConfigured()) return { error: "Email isn't set up (GOOGLE_SCRIPT_URL / EMAIL_TOKEN)." };
+  const r = await announceNewMissions();
+  refresh();
+  if (r.reason === "busy") return { error: "An announcement is already being sent. Wait a minute and refresh." };
+  const sent = `Sent ${r.sent} email${r.sent === 1 ? "" : "s"}.`;
+  const failed = r.failed ? ` ${r.failed} couldn't be sent (see the server log).` : "";
+  if (r.reason === "done") return { ok: sent + failed };
+  const left = ` ${r.left} agent${r.left === 1 ? "" : "s"} still to go:`;
+  return r.reason === "budget"
+    ? { ok: `${sent}${failed}${left} today's email budget is used up, so press again tomorrow.` }
+    : { ok: `${sent}${failed}${left} press again to send the next batch.` };
 }
 
 export async function setSequential(fd: FormData): Promise<void> {

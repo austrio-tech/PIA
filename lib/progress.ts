@@ -17,6 +17,7 @@ export type Mission = {
   status: MissionStatus;
   completedAt: string | null;
   downloadedAt: string | null;
+  publishedAt: string | null; // when it first went live (ISO), null for missions live before new-mission tracking
   lockedBy: number | null; // mission number to finish first (in the same level)
 };
 
@@ -58,23 +59,29 @@ export async function sequentialUnlock(): Promise<boolean> {
   return (await getSetting("sequential_unlock", "true")) === "true";
 }
 
+/** One published lesson joined with one agent's completion and first download. */
+export type BoardRow = {
+  id: number;
+  slug: string;
+  number: number;
+  title: string;
+  topic: string;
+  teaser: string;
+  difficulty: string;
+  published_at: string | Date | null;
+  completed_at: string | null;
+  first_at: string | null;
+};
+
+const iso = (d: string | Date | null) => (d === null ? null : new Date(d).toISOString());
+
 /**
  * Published missions in order, with this agent's status on each. Every level starts open: an agent can begin at any
  * level. Inside a level, with "unlock in order" on, a mission opens once the one before it (in that level) is done.
  */
 export async function missionBoard(userId: number, isAdmin = false): Promise<Mission[]> {
-  const rows = await q<{
-    id: number;
-    slug: string;
-    number: number;
-    title: string;
-    topic: string;
-    teaser: string;
-    difficulty: string;
-    completed_at: string | null;
-    first_at: string | null;
-  }>(
-    `select l.id, l.slug, l.number, l.title, l.topic, l.teaser, l.difficulty, c.completed_at, d.first_at
+  const rows = await q<BoardRow>(
+    `select l.id, l.slug, l.number, l.title, l.topic, l.teaser, l.difficulty, l.published_at, c.completed_at, d.first_at
        from lessons l
        left join completions c on c.lesson_id = l.id and c.user_id = $1
        left join downloads d on d.lesson_id = l.id and d.user_id = $1
@@ -82,7 +89,11 @@ export async function missionBoard(userId: number, isAdmin = false): Promise<Mis
       order by l.number, l.slug`,
     [userId],
   );
-  const sequential = await sequentialUnlock();
+  return buildBoard(rows, await sequentialUnlock(), isAdmin);
+}
+
+/** The unlock rule, on rows already in board order (number, slug). Also used for many agents at once. */
+export function buildBoard(rows: BoardRow[], sequential: boolean, isAdmin = false): Mission[] {
   const previous = new Map<TierKey, { number: number; done: boolean }>();
   return rows.map((r) => {
     const tier = tierOf(r.difficulty).key;
@@ -103,9 +114,32 @@ export async function missionBoard(userId: number, isAdmin = false): Promise<Mis
       status,
       completedAt: r.completed_at,
       downloadedAt: r.first_at,
+      publishedAt: iso(r.published_at),
       lockedBy: locked && before ? before.number : null,
     };
   });
+}
+
+// ---------- new missions ----------
+
+/** How long a mission keeps its NEW tag after going live (unless the agent downloads or finishes it first). */
+export const NEW_TAG_DAYS = 14;
+
+const time = (d: string | Date | null | undefined) => (d ? new Date(d).getTime() : NaN);
+
+/** Not started yet (not downloaded, not finished), so "new" can still apply. */
+const untouched = (m: Mission) => m.status === "ready" || m.status === "locked";
+
+/** Missions that went live after `seenAt` and this agent hasn't touched: "new since your last visit". */
+export function unseenMissions(board: Mission[], seenAt: string | Date | null): Mission[] {
+  const seen = time(seenAt);
+  return board.filter((m) => untouched(m) && time(m.publishedAt) > seen); // no date on either side: not new
+}
+
+/** The NEW tag: went live after the agent joined, in the last NEW_TAG_DAYS days, and not started yet. */
+export function isNewMission(m: Mission, joinedAt: string | Date, now = Date.now()): boolean {
+  const at = time(m.publishedAt);
+  return untouched(m) && at > time(joinedAt) && now - at < NEW_TAG_DAYS * 86_400_000;
 }
 
 /** Points earned on a board: the sum over completed missions. */

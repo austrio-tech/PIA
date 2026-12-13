@@ -409,3 +409,26 @@ td.nowrap { white-space: nowrap; }
 }
 .pager { display: flex; gap: 12px; align-items: center; justify-content: center; margin-top: 14px; }
 .warn-list { color: var(--amber); margin-top: 8px; }
+
+/* ---------- new missions: banner, NEW tags, admin announcements ---------- */
+.new-bar {
+  margin-top: 24px; border: 1px solid rgba(98, 200, 245, 0.4); background: rgba(98, 200, 245, 0.06);
+  border-radius: var(--radius); padding: 14px 18px;
+}
+.new-bar-head b { color: var(--cyan); }
+.new-bar ul { margin: 8px 0 0; padding-left: 20px; }
+.new-bar li { margin: 4px 0; }
+.chip.new {
+  color: #06121a; background: var(--cyan); border-color: var(--cyan); font-weight: 700;
+  letter-spacing: 0.08em; text-transform: uppercase; font-size: 11px;
+}
+.mission.is-new { border-color: rgba(98, 200, 245, 0.45); }
+.mission { scroll-margin-top: 96px; }
+.mission:target { box-shadow: 0 0 0 2px rgba(98, 200, 245, 0.55); }
+.tier-new {
+  margin-left: 6px; font: 700 10.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+  color: #06121a; background: var(--cyan); border-radius: 99px; padding: 1px 6px; vertical-align: 1px;
+}
+.announce-list { margin: 0 0 12px; padding-left: 20px; }
+.announce-list li { margin: 3px 0; }
+.announce-form { display: flex; flex-direction: column; align-items: flex-start; gap: 0; }

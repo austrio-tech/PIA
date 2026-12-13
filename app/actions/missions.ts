@@ -68,3 +68,24 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
   }
   return { ok: `Mission ${pad2(mission.number)} logged: +${mission.points} pts.${promo}` };
 }
+
+/**
+ * The dashboard showed this agent the missions that went live up to `upTo` (the newest one it listed as new), so
+ * they've seen them: no "new missions" email about those. Called by the page once it's on screen, not while it renders.
+ */
+export async function markMissionsSeen(upTo: string): Promise<void> {
+  const user = await requireUser();
+  const at = new Date(String(upTo).slice(0, 40));
+  if (Number.isNaN(at.getTime())) return;
+  await q("update users set missions_seen_at = greatest(missions_seen_at, least($2::timestamptz, now())) where id = $1", [
+    user.id,
+    at.toISOString(),
+  ]);
+}
+
+/** Account page: "Email me about new missions". */
+export async function setNotifyMissions(fd: FormData): Promise<void> {
+  const user = await requireUser();
+  await q("update users set notify_missions = $1 where id = $2", [fd.get("value") === "true", user.id]);
+  revalidatePath("/account");
+}

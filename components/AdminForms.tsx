@@ -2,6 +2,7 @@
 
 import { useActionState, useRef, useState, useTransition } from "react";
 import {
+  announceMissions,
   deleteLesson,
   resetPassword,
   uploadGenerators,
@@ -248,6 +249,19 @@ export function DeleteLessonForm({ slug }: { slug: string }) {
       </form>
       <Notice state={state} />
     </details>
+  );
+}
+
+export function AnnounceForm({ count, room }: { count: number; room: number }) {
+  const [state, action, pending] = useActionState(announceMissions, undefined);
+  const now = Math.min(count, room);
+  return (
+    <form action={action} className="announce-form">
+      <button className="btn btn-primary" disabled={pending || now === 0}>
+        {pending ? "Sending..." : now === 0 ? "Nothing to send" : `Send ${now} email${now === 1 ? "" : "s"}`}
+      </button>
+      <Notice state={state} />
+    </form>
   );
 }
 

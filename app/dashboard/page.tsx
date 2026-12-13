@@ -1,11 +1,21 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
-import { boardPoints, missionBoard, pad2, rankFor, tierProgress, type Mission } from "@/lib/progress.ts";
+import {
+  boardPoints,
+  isNewMission,
+  missionBoard,
+  pad2,
+  rankFor,
+  tierProgress,
+  unseenMissions,
+  type Mission,
+} from "@/lib/progress.ts";
 import { isTier, tierOf, type TierKey } from "@/lib/difficulty.ts";
 import { followerCount } from "@/lib/follows.ts";
 import { DebriefForm } from "@/components/DebriefForm.tsx";
 import { ResendVerification } from "@/components/AuthForms.tsx";
+import { SeenMark } from "@/components/SeenMark.tsx";
 import { emailConfigured } from "@/lib/email.ts";
 
 export const metadata = { title: "Missions | PIA Agent Portal" };
@@ -36,9 +46,10 @@ export default async function Dashboard({
   const user = await requireUser();
   const notice = await searchParams;
   const askToConfirm = emailConfigured() && !user.emailVerified;
-  const [board, followers] = await Promise.all([
+  const [board, followers, seen] = await Promise.all([
     missionBoard(user.id, user.isAdmin),
     followerCount(user.id),
+    q<{ missions_seen_at: string | Date }>("select missions_seen_at from users where id = $1", [user.id]),
     // At most one write an hour per agent, not one per page view.
     q(
       `update users set last_seen_at = now()
@@ -48,7 +59,16 @@ export default async function Dashboard({
   ]);
   const points = boardPoints(board);
   const rank = rankFor(points);
-  const tiers = tierProgress(board);
+  // New since the last visit (the banner; seeing it here means no email about them), and the NEW tags, which stay
+  // on a mission for two weeks or until it's downloaded.
+  const fresh = unseenMissions(board, seen[0]?.missions_seen_at ?? null);
+  const freshIds = new Set(fresh.map((m) => m.id));
+  const isNew = (m: Mission) => freshIds.has(m.id) || isNewMission(m, user.created_at);
+  const newestFresh = fresh.reduce((a, m) => (m.publishedAt! > a ? m.publishedAt! : a), "");
+  const tiers = tierProgress(board).map((t) => ({
+    ...t,
+    fresh: board.filter((m) => m.difficulty === t.key && isNew(m)).length,
+  }));
   const tier = notice.tier && isTier(notice.tier) ? notice.tier : defaultTier(board);
   const missions = board.filter((m) => m.difficulty === tier);
   const doneAll = board.filter((m) => m.status === "complete").length;
@@ -75,6 +95,29 @@ export default async function Dashboard({
             </span>
           </div>
           <ResendVerification />
+        </div>
+      )}
+      {fresh.length > 0 && (
+        <div className="new-bar" role="status">
+          <div className="new-bar-head">
+            <b>
+              {fresh.length === 1 ? "A new mission" : `${fresh.length} new missions`} since your last visit
+            </b>
+          </div>
+          <ul>
+            {fresh.map((m) => (
+              <li key={m.slug}>
+                <Link href={`/dashboard?tier=${m.difficulty}#mission-${m.slug}`}>
+                  Mission {pad2(m.number)}: {m.title}
+                </Link>
+                <span className="muted small">
+                  {" "}{tierOf(m.difficulty).name} / {m.points} pts /{" "}
+                  {m.status === "locked" ? `opens after mission ${pad2(m.lockedBy ?? 0)}` : "open now"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <SeenMark upTo={newestFresh} />
         </div>
       )}
       <section className="dossier">
@@ -132,7 +175,10 @@ export default async function Dashboard({
               className={`tier${t.key === tier ? " on" : ""}${t.total === 0 ? " empty" : ""}${t.total > 0 && t.done === t.total ? " cleared" : ""}`}
               aria-current={t.key === tier ? "page" : undefined}
             >
-              <span className="tier-name">{t.name}</span>
+              <span className="tier-name">
+                {t.name}
+                {t.fresh > 0 && <span className="tier-new">{t.fresh} new</span>}
+              </span>
               <span className="tier-meta">{t.total === 0 ? "coming soon" : `${t.done} / ${t.total} done`}</span>
               <span className="tier-meta">{t.points} pts each</span>
             </Link>
@@ -153,7 +199,7 @@ export default async function Dashboard({
         ) : (
           <div className="missions">
             {missions.map((m) => (
-              <article key={m.slug} className={`mission ${m.status}`}>
+              <article key={m.slug} id={`mission-${m.slug}`} className={`mission ${m.status}${isNew(m) ? " is-new" : ""}`}>
                 {m.status === "complete" && <div className="stamp">DEBRIEFED</div>}
                 <div className="num">
                   <small>MISSION</small>
@@ -162,6 +208,7 @@ export default async function Dashboard({
                 <div>
                   <h3>{m.title}</h3>
                   <div className="meta">
+                    {isNew(m) && <span className="chip new">New</span>}
                     <span className="chip">{m.topic}</span>
                     <span className="chip amb">{m.points} pts</span>
                     <StatusChip m={m} />

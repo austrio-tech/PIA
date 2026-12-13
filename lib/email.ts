@@ -89,14 +89,29 @@ export async function siteUrl(): Promise<string> {
 const esc = (s: string) =>
   s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** A plain, email-client-safe layout: inline styles, one button, the link spelled out too. */
-function layout(opts: { heading: string; lines: string[]; button: string; link: string; footer: string }): string {
+/**
+ * A plain, email-client-safe layout: inline styles, one button, the link spelled out too. `items` (HTML) are shown
+ * as a list of cards after the lines; `after` lines follow the list.
+ */
+function layout(opts: {
+  heading: string;
+  lines: string[];
+  items?: string[];
+  after?: string[];
+  button: string;
+  link: string;
+  footer: string;
+}): string {
   const p = (t: string) => `<p style="margin:0 0 14px;font-size:15px;line-height:1.55;color:#1f2933">${t}</p>`;
+  const item = (t: string) =>
+    `<div style="margin:0 0 10px;padding:10px 14px;border:1px solid #e5e7eb;border-left:3px solid #f2b33d;border-radius:6px;font-size:15px;line-height:1.5;color:#1f2933">${t}</div>`;
   return `<!doctype html><html><body style="margin:0;padding:24px;background:#f3f4f6;font-family:Segoe UI,Helvetica,Arial,sans-serif">
 <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:10px;border:1px solid #e5e7eb;padding:28px">
 <div style="font:700 12px Consolas,monospace;letter-spacing:2px;color:#b7791f;margin-bottom:10px">PYTHON INTELLIGENCE AGENCY</div>
 <h1 style="margin:0 0 16px;font-size:22px;color:#111827">${opts.heading}</h1>
 ${opts.lines.map(p).join("\n")}
+${(opts.items ?? []).map(item).join("\n")}
+${(opts.after ?? []).map(p).join("\n")}
 <p style="margin:22px 0"><a href="${esc(opts.link)}" style="display:inline-block;background:#f2b33d;color:#1a1305;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:8px">${opts.button}</a></p>
 <p style="margin:0 0 14px;font-size:13px;color:#6b7280">Or paste this link into your browser:<br><span style="word-break:break-all">${esc(opts.link)}</span></p>
 <p style="margin:18px 0 0;font-size:13px;color:#6b7280">${opts.footer}</p>
@@ -162,6 +177,48 @@ export function promotionMessage(p: { codename: string; rank: string; points: nu
       button: `See ${esc(p.codename)}'s profile`,
       link: p.link,
       footer: `You follow ${esc(p.codename)}. To stop these emails, untick them on your Account page: ${esc(p.settings)}`,
+    }),
+  };
+}
+
+export type NewMissionLine = {
+  number: string; // "08"
+  title: string;
+  level: string; // "Easy"
+  points: number;
+  opensAfter: string | null; // null: open now; else the mission number to finish first, e.g. "07"
+};
+
+export function newMissionsMessage(a: {
+  codename: string;
+  missions: NewMissionLine[];
+  points: number;
+  rank: string;
+  link: string;
+  settings: string;
+}) {
+  const n = a.missions.length;
+  const word = n === 1 ? "mission" : "missions";
+  return {
+    subject: `${n} new ${word} since you last signed in, ${a.codename}`,
+    html: layout({
+      heading: `New ${word} for you, ${esc(a.codename)}`,
+      lines: [`Since you last signed in, the Agency has opened ${n === 1 ? "a new mission" : `${n} new missions`}:`],
+      items: a.missions.map(
+        (m) =>
+          `<b>Mission ${esc(m.number)}: ${esc(m.title)}</b><br>` +
+          `<span style="font-size:13px;color:#6b7280">${esc(m.level)} level / ${m.points} pts / ` +
+          (m.opensAfter === null
+            ? `<b style="color:#15803d">open now</b>`
+            : `opens when you finish mission ${esc(m.opensAfter)}`) +
+          `</span>`,
+      ),
+      after: [`You're a <b>${esc(a.rank)}</b> with ${a.points} points. Each mission you finish adds its points to your rank.`],
+      button: "Open my missions",
+      link: a.link,
+      footer:
+        "You get this because these missions went live after your last visit. To stop these emails, turn them off on " +
+        `your Account page: ${esc(a.settings)}`,
     }),
   };
 }

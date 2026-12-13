@@ -2,9 +2,10 @@ import { requireAdmin } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
 import { pad2, rankFor, sequentialUnlock } from "@/lib/progress.ts";
 import { TIERS, pointsSql, tierOf } from "@/lib/difficulty.ts";
-import { emailStats } from "@/lib/accountEmail.ts";
+import { emailStats, mailRoom } from "@/lib/accountEmail.ts";
+import { MAX_PER_RUN, lastAnnouncement, planAnnouncement } from "@/lib/announce.ts";
 import { setDifficulty, setPublished, setSequential } from "@/app/actions/admin.ts";
-import { DeleteLessonForm, GeneratorPanel, ResetPasswordForm, UploadPanel } from "@/components/AdminForms.tsx";
+import { AnnounceForm, DeleteLessonForm, GeneratorPanel, ResetPasswordForm, UploadPanel } from "@/components/AdminForms.tsx";
 import { setHandlerEnabled } from "@/app/actions/handler.ts";
 import { handlerConfigured } from "@/lib/handler/llm.ts";
 import { emailConfigured } from "@/lib/email.ts";
@@ -29,9 +30,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const [lessons, agents, agentCount, generators, sequential] = await Promise.all([
     q<{
       slug: string; number: number; title: string; topic: string; published: boolean; difficulty: string;
-      file_count: number; total_bytes: number; updated_at: string; downloads: number; completions: number;
+      file_count: number; total_bytes: number; updated_at: string; published_at: string | null; downloads: number;
+      completions: number;
     }>(
       `select l.slug, l.number, l.title, l.topic, l.published, l.difficulty, l.file_count, l.total_bytes, l.updated_at,
+              l.published_at,
               (select count(*)::int from downloads d where d.lesson_id = l.id) as downloads,
               (select count(*)::int from completions c where c.lesson_id = l.id) as completions
          from lessons l order by l.number, l.slug`,
@@ -71,7 +74,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const genBySlug = new Map(generators.map((g) => [g.slug, g]));
   const orphanGenerators = generators.filter((g) => !lessons.some((l) => l.slug === g.slug));
   const pageLink = (p: number) => `/admin?${new URLSearchParams({ ...(search ? { q: search } : {}), page: String(p) })}#agents`;
-  const [handlerOn, chats, chatStats, mail] = await Promise.all([
+  const emailOn = emailConfigured();
+  const [handlerOn, chats, chatStats, mail, announce, announceRoom, lastAnnounce] = await Promise.all([
     handlerEnabled(),
     q<{
       id: number; content: string; focus: string; created_at: string; codename: string;
@@ -92,9 +96,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
          from chat_messages`,
     ),
     emailStats(),
+    emailOn ? planAnnouncement() : null,
+    emailOn ? mailRoom("announce") : 0,
+    emailOn ? lastAnnouncement() : null,
   ]);
   const keySet = handlerConfigured();
-  const emailOn = emailConfigured();
   const published = lessons.filter((l) => l.published).length;
 
   return (
@@ -146,7 +152,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                     <td className="mono">{pad2(l.number)}</td>
                     <td>
                       {l.title}
-                      <span className="sub">{l.slug} / updated {fmt(l.updated_at)}</span>
+                      <span className="sub">
+                        {l.slug} / updated {fmt(l.updated_at)}
+                        {l.published_at && ` / live since ${fmt(l.published_at)}`}
+                      </span>
                       {/* keyed on the saved level: React resets a form after its action, and would show the old one */}
                       <form key={`${l.slug}-${l.difficulty}`} action={setDifficulty} className="level-form">
                         <input type="hidden" name="slug" value={l.slug} />
@@ -188,6 +197,56 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         </div>
       </section>
 
+      {announce && (
+        <section className="section" id="announce">
+          <div className="section-head"><h2>Announce new missions</h2></div>
+          <div className="panel">
+            <p className="muted small" style={{ marginTop: 0 }}>
+              Agents see a NEW tag and a banner on their dashboard on their own. This button emails the ones who
+              haven&apos;t been back since: one email each, listing the new missions with their levels. It only goes to
+              agents with a confirmed email who are waiting for one of them (it&apos;s open to them now) and haven&apos;t
+              turned these emails off. Anyone who has seen them on the site, or already had an email about them, is
+              skipped, so pressing it again a day later only reaches new people.
+            </p>
+            {announce.recent.length === 0 ? (
+              <p className="small" style={{ margin: "0 0 12px" }}>No mission has gone live in the last 30 days.</p>
+            ) : (
+              <ul className="announce-list small">
+                {announce.recent.map((m) => (
+                  <li key={m.slug}>
+                    <b className="mono">{pad2(m.number)}</b> {m.title}{" "}
+                    <span className="muted">
+                      / {m.level} / live since {fmt(m.publishedAt)}
+                    </span>
+                    {!m.downloadable && <span className="msg-tag warn">no generator: not announced</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="small" style={{ margin: "0 0 4px" }}>
+              <b>{plural(announce.recipients.length, "agent")}</b> would get an email now
+              {announce.recipients.length > 0 &&
+                `: ${announce.recipients.slice(0, 12).map((r) => r.codename).join(", ")}${
+                  announce.recipients.length > 12 ? ` and ${announce.recipients.length - 12} more` : ""
+                }`}
+              .
+              {announce.notWaiting > 0 &&
+                ` ${announce.notWaiting} more ${announce.notWaiting === 1 ? "agent hasn't" : "agents haven't"} seen the ` +
+                  "new missions yet but they're still working through earlier ones in that level, so no email."}
+              {announce.capped && " (Only the first 5,000 agents were checked: press again for the rest.)"}
+            </p>
+            <p className="muted small" style={{ margin: "0 0 12px" }}>
+              Room today for {announceRoom} announcement email{announceRoom === 1 ? "" : "s"} (they stop when 40% of the
+              day&apos;s budget is left; at most {MAX_PER_RUN} per press).
+              {lastAnnounce &&
+                ` Last press: ${fmt(lastAnnounce.at)}, ${plural(lastAnnounce.sent, "email")} sent` +
+                  `${lastAnnounce.failed ? `, ${lastAnnounce.failed} failed` : ""}${lastAnnounce.left ? `, ${lastAnnounce.left} left` : ""}.`}
+            </p>
+            <AnnounceForm count={announce.recipients.length} room={Math.min(announceRoom, MAX_PER_RUN)} />
+          </div>
+        </section>
+      )}
+
       <section className="section">
         <div className="section-head"><h2>Settings</h2></div>
         <div className="panel settings-row">
@@ -219,7 +278,8 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             </div>
             <p className="muted small" style={{ margin: 0 }}>
               Confirm and password links always go. Welcome emails and your new-agent notices stop when 10% of the
-              day is left, follow emails at 30% (and at most 20 per promotion), so links never run out.
+              day is left, follow emails at 30% (and at most 20 per promotion), new-mission announcements at 40%, so
+              links never run out.
               {(mail.skippedNotices > 0 || mail.skippedFollows > 0) &&
                 ` Held back today: ${plural(mail.skippedNotices, "notice")}, ${plural(mail.skippedFollows, "follow email")}.`}
               {" "}Set <code>EMAIL_DAILY_LIMIT</code> to change the limit (about 100 a day on a personal Gmail).
