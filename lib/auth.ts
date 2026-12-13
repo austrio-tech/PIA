@@ -72,6 +72,8 @@ export function tempPassword(): string {
 export async function createSession(userId: number): Promise<void> {
   const token = randomBytes(32).toString("base64url");
   const expires = new Date(Date.now() + SESSION_DAYS * 86_400_000);
+  // This agent's expired sessions are dead weight: drop them as they sign in (indexed by user_id).
+  await q("delete from sessions where user_id = $1 and expires_at < now()", [userId]);
   await q("insert into sessions (token_hash, user_id, expires_at) values ($1, $2, $3)", [
     sha256(token),
     userId,
@@ -136,5 +138,7 @@ export async function recentAttempts(kind: string, subject: string, minutes: num
 
 export async function recordAttempt(kind: string, subject: string): Promise<void> {
   await q("insert into attempts (kind, subject) values ($1, $2)", [kind, subject]);
-  await q("delete from attempts where created_at < now() - interval '2 days'");
+  // Tidy up old rows now and then (about 1 call in 50), not on every attempt: with many users a
+  // delete on every write would be wasted work. The index on created_at keeps it quick.
+  if (Math.random() < 0.02) await q("delete from attempts where created_at < now() - interval '2 days'");
 }

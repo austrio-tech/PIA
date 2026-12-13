@@ -1,9 +1,21 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
-import { missionBoard, pad2, rankFor, type Mission } from "@/lib/progress.ts";
+import {
+  boardPoints,
+  isNewMission,
+  missionBoard,
+  pad2,
+  rankFor,
+  tierProgress,
+  unseenMissions,
+  type Mission,
+} from "@/lib/progress.ts";
+import { isTier, tierOf, type TierKey } from "@/lib/difficulty.ts";
+import { followerCount } from "@/lib/follows.ts";
 import { DebriefForm } from "@/components/DebriefForm.tsx";
 import { ResendVerification } from "@/components/AuthForms.tsx";
+import { SeenMark } from "@/components/SeenMark.tsx";
 import { emailConfigured } from "@/lib/email.ts";
 
 export const metadata = { title: "Missions | PIA Agent Portal" };
@@ -18,22 +30,48 @@ function StatusChip({ m }: { m: Mission }) {
   return <span className="chip">Locked</span>;
 }
 
+/** The level tab to open when none is picked: where a mission is in progress, else the first level with work left. */
+function defaultTier(board: Mission[]): TierKey {
+  const active = board.find((m) => m.status === "active");
+  if (active) return active.difficulty;
+  const open = board.find((m) => m.status !== "complete");
+  return open?.difficulty ?? "beginner";
+}
+
 export default async function Dashboard({
   searchParams,
 }: {
-  searchParams: Promise<{ email?: string; password?: string }>;
+  searchParams: Promise<{ email?: string; password?: string; tier?: string }>;
 }) {
   const user = await requireUser();
   const notice = await searchParams;
   const askToConfirm = emailConfigured() && !user.emailVerified;
-  const [missions] = await Promise.all([
+  const [board, followers, seen] = await Promise.all([
     missionBoard(user.id, user.isAdmin),
-    q("update users set last_seen_at = now() where id = $1", [user.id]),
+    followerCount(user.id),
+    q<{ missions_seen_at: string | Date }>("select missions_seen_at from users where id = $1", [user.id]),
+    // At most one write an hour per agent, not one per page view.
+    q(
+      `update users set last_seen_at = now()
+        where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '1 hour')`,
+      [user.id],
+    ),
   ]);
-  const done = missions.filter((m) => m.status === "complete").length;
-  const total = missions.length;
-  const rank = rankFor(done);
-  const pct = total ? Math.round((done / total) * 100) : 0;
+  const points = boardPoints(board);
+  const rank = rankFor(points);
+  // New since the last visit (the banner; seeing it here means no email about them), and the NEW tags, which stay
+  // on a mission for two weeks or until it's downloaded.
+  const fresh = unseenMissions(board, seen[0]?.missions_seen_at ?? null);
+  const freshIds = new Set(fresh.map((m) => m.id));
+  const isNew = (m: Mission) => freshIds.has(m.id) || isNewMission(m, user.created_at);
+  const newestFresh = fresh.reduce((a, m) => (m.publishedAt! > a ? m.publishedAt! : a), "");
+  const tiers = tierProgress(board).map((t) => ({
+    ...t,
+    fresh: board.filter((m) => m.difficulty === t.key && isNew(m)).length,
+  }));
+  const tier = notice.tier && isTier(notice.tier) ? notice.tier : defaultTier(board);
+  const missions = board.filter((m) => m.difficulty === tier);
+  const doneAll = board.filter((m) => m.status === "complete").length;
 
   return (
     <div className="wrap">
@@ -59,6 +97,29 @@ export default async function Dashboard({
           <ResendVerification />
         </div>
       )}
+      {fresh.length > 0 && (
+        <div className="new-bar" role="status">
+          <div className="new-bar-head">
+            <b>
+              {fresh.length === 1 ? "A new mission" : `${fresh.length} new missions`} since your last visit
+            </b>
+          </div>
+          <ul>
+            {fresh.map((m) => (
+              <li key={m.slug}>
+                <Link href={`/dashboard?tier=${m.difficulty}#mission-${m.slug}`}>
+                  Mission {pad2(m.number)}: {m.title}
+                </Link>
+                <span className="muted small">
+                  {" "}{tierOf(m.difficulty).name} / {m.points} pts /{" "}
+                  {m.status === "locked" ? `opens after mission ${pad2(m.lockedBy ?? 0)}` : "open now"}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <SeenMark upTo={newestFresh} />
+        </div>
+      )}
       <section className="dossier">
         <div>
           <div className="eyebrow">Agent dossier <span className="classified">Classified</span></div>
@@ -66,17 +127,22 @@ export default async function Dashboard({
           <div className="idline">
             <span>AGENT NO. <b>{user.agent_id}</b></span>
             <span>ENLISTED <b>{fmtDate(user.created_at)}</b></span>
+            <Link href="/agents" className="idlink">FOLLOWERS <b>{followers}</b></Link>
           </div>
         </div>
         <div className="rank">
           <div className="level">Clearance level {rank.level}</div>
           <div className="name">{rank.name}</div>
-          <div className="bar" aria-label={`${done} of ${total} missions complete`}>
-            <span style={{ width: `${pct}%` }} />
+          <div
+            className="bar"
+            aria-label={rank.next ? `${points} of ${rank.next.at} points to ${rank.next.name}` : `${points} points, top rank`}
+          >
+            <span style={{ width: `${rank.pct}%` }} />
           </div>
           <div className="count">
-            {done} of {total} missions complete
-            {rank.next && ` / ${rank.next.missionsToGo} more to ${rank.next.name}`}
+            <b className="pts">{points} pts</b>
+            {rank.next ? ` / ${rank.next.pointsToGo} more to ${rank.next.name}` : " / top rank"}
+            {` / ${doneAll} mission${doneAll === 1 ? "" : "s"} done`}
           </div>
         </div>
       </section>
@@ -88,28 +154,52 @@ export default async function Dashboard({
           <li>Open a terminal <b>inside the mission folder</b> (the one with main.py in it).</li>
           <li>Read the briefing at the top of <code>main.py</code> and fill in the blanks (the <code>...</code>).</li>
           <li>Run <code>python main.py</code> to see your progress, and <code>python -m pytest -v</code> for hints.</li>
+          <li>Stuck? Open the mission&apos;s <b>field guide</b> (one part at a time), or ask the handler.</li>
           <li>When every test passes, pytest prints your <b>debrief code</b> at the bottom. Enter it here.</li>
-          <li>Downloading again gives you a fresh copy, so unzip it somewhere else or you may overwrite your work.</li>
+          <li>Your numbers and words are yours alone: other agents&apos; answers won&apos;t fit your mission.</li>
+          <li>Downloading again gives you the same mission, fresh, so unzip it somewhere else or you may overwrite your work.</li>
         </ol>
       </details>
 
       <section className="section">
         <div className="section-head">
           <h2>Missions</h2>
-          <span className="muted small">{pct}% of the field manual cleared</span>
+          <span className="muted small">Start at any level. Harder missions are worth more points.</span>
         </div>
 
-        {missions.length === 0 ? (
+        <nav className="tiers" aria-label="Mission levels">
+          {tiers.map((t) => (
+            <Link
+              key={t.key}
+              href={`/dashboard?tier=${t.key}`}
+              className={`tier${t.key === tier ? " on" : ""}${t.total === 0 ? " empty" : ""}${t.total > 0 && t.done === t.total ? " cleared" : ""}`}
+              aria-current={t.key === tier ? "page" : undefined}
+            >
+              <span className="tier-name">
+                {t.name}
+                {t.fresh > 0 && <span className="tier-new">{t.fresh} new</span>}
+              </span>
+              <span className="tier-meta">{t.total === 0 ? "coming soon" : `${t.done} / ${t.total} done`}</span>
+              <span className="tier-meta">{t.points} pts each</span>
+            </Link>
+          ))}
+        </nav>
+
+        {board.length === 0 ? (
           <div className="panel empty">
             No missions have been released yet. Check back soon, agent.
             {user.isAdmin && (
               <p><Link href="/admin">Upload your first lesson on the Admin page.</Link></p>
             )}
           </div>
+        ) : missions.length === 0 ? (
+          <div className="panel empty">
+            No {tierOf(tier).name} missions yet. They&apos;re being written: pick another level for now.
+          </div>
         ) : (
           <div className="missions">
             {missions.map((m) => (
-              <article key={m.slug} className={`mission ${m.status}`}>
+              <article key={m.slug} id={`mission-${m.slug}`} className={`mission ${m.status}${isNew(m) ? " is-new" : ""}`}>
                 {m.status === "complete" && <div className="stamp">DEBRIEFED</div>}
                 <div className="num">
                   <small>MISSION</small>
@@ -118,13 +208,15 @@ export default async function Dashboard({
                 <div>
                   <h3>{m.title}</h3>
                   <div className="meta">
+                    {isNew(m) && <span className="chip new">New</span>}
                     <span className="chip">{m.topic}</span>
+                    <span className="chip amb">{m.points} pts</span>
                     <StatusChip m={m} />
                   </div>
                   {m.teaser && <p className="teaser">{m.teaser}</p>}
                   {m.status === "locked" ? (
                     <p className="muted small" style={{ margin: 0 }}>
-                      Finish mission {pad2(m.lockedBy ?? 0)} to unlock this one.
+                      Finish mission {pad2(m.lockedBy ?? 0)} (same level) to unlock this one.
                     </p>
                   ) : (
                     <div className="actions">
@@ -132,6 +224,7 @@ export default async function Dashboard({
                         href={`/api/lessons/${m.slug}/download`}>
                         {m.downloadedAt ? "Download again" : "Download mission"}
                       </a>
+                      <Link className="btn" href={`/guide/${m.slug}`}>Field guide</Link>
                       {m.status !== "complete" && (
                         <Link className="btn" href={`/handler?mission=${m.slug}`}>Ask the handler</Link>
                       )}

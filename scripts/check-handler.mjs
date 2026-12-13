@@ -12,8 +12,13 @@ import { join, resolve } from "node:path";
 import { parseMission, detectParts, detectMission, testsFor, cleanTests } from "../lib/handler/mission.ts";
 import { buildSystemPrompt } from "../lib/handler/prompt.ts";
 import { redactBlanks } from "../lib/handler/guard.ts";
+import { guideFor } from "../lib/handler/store.ts";
+import { buildStudentLesson } from "../lib/variants/build.ts";
+import { generatorInfo } from "../lib/variants/sandbox.ts";
+import { pyRepr } from "../lib/variants/py.ts";
 
 const lessonsDir = resolve(process.argv[2] ?? "../lessons");
+const generatorsDir = resolve(process.argv[3] ?? "../_instructor/generators");
 let failures = 0;
 let passes = 0;
 function check(ok, what) {
@@ -24,15 +29,30 @@ function check(ok, what) {
   }
 }
 
-const lessons = readdirSync(lessonsDir)
-  .filter((d) => /^\d{2,3}_/.test(d) && existsSync(join(lessonsDir, d, "main.py")))
-  .sort()
-  .map((slug) => {
-    const main = readFileSync(join(lessonsDir, slug, "main.py"), "utf8");
-    const tests = readFileSync(join(lessonsDir, slug, "test_main.py"), "utf8");
-    const title = (main.match(/MISSION\s+\d+\s*::\s*(.+?)\s*$/m)?.[1] ?? slug).trim();
-    return { slug, number: Number(slug.slice(0, slug.indexOf("_"))), title, topic: slug, main, tests, doc: parseMission(main) };
-  });
+// Each lesson as the Handler sees it: a SAMPLE agent's copy (lib/handler/store.ts), plus one real student's
+// answers to make sure they never show up.
+const lessons = [];
+for (const slug of readdirSync(lessonsDir).filter((d) => /^\d{2,3}_/.test(d) && existsSync(join(lessonsDir, d, "main.py"))).sort()) {
+  const files = {};
+  for (const f of readdirSync(join(lessonsDir, slug))) {
+    if (/\.(py|md)$/.test(f)) files[f] = new Uint8Array(readFileSync(join(lessonsDir, slug, f)));
+  }
+  const genPath = join(generatorsDir, `${slug}.js`);
+  let main = new TextDecoder().decode(files["main.py"]);
+  let tests = new TextDecoder().decode(files["test_main.py"]);
+  let student = null;
+  if (existsSync(genPath)) {
+    const code = readFileSync(genPath, "utf8");
+    const version = (await generatorInfo(code)).version;
+    const sample = await buildStudentLesson({ slug, files, generator: { version, code }, agentId: "PIA-SAMPLE" });
+    main = new TextDecoder().decode(sample.files["main.py"]);
+    tests = new TextDecoder().decode(sample.files["test_main.py"]);
+    student = await buildStudentLesson({ slug, files, generator: { version, code }, agentId: "PIA-T0001" });
+  }
+  const guide = files["guide.md"] ? new TextDecoder().decode(files["guide.md"]) : "";
+  const title = (main.match(/MISSION\s+\d+\s*::\s*(.+?)\s*$/m)?.[1] ?? slug).trim();
+  lessons.push({ slug, number: Number(slug.slice(0, slug.indexOf("_"))), title, topic: slug, main, tests, guide, student, doc: parseMission(main) });
+}
 
 // 1. Parts and blanks
 for (const l of lessons) {
@@ -46,25 +66,32 @@ for (const l of lessons) {
   check(doc.briefing.includes("MISSION"), `${l.slug}: the briefing is kept`);
 }
 
-// 2. No stored answers, no decoder, in anything the AI sees
+// 2. Nothing the AI sees holds a real student's answers, or how answers are checked
 for (const l of lessons) {
-  const secrets = new Set();
-  for (const block of l.tests.matchAll(/^_[A-Z0-9_]*DATA\s*=\s*\{([\s\S]*?)^\}/gm)) {
-    for (const m of block[1].matchAll(/:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')/g)) {
-      if (m[1].length > 3) secrets.add(m[1]); // one-character values like "7" turn up in ordinary hints
-    }
-  }
-  check(secrets.size > 0, `${l.slug}: found the stored answers to look for`);
   const contexts = [null, ...l.doc.parts].map((p) => {
     const focus = p ? [p] : [];
-    return buildSystemPrompt({ mission: l, missionsSoFar: [l], doc: l.doc, focus, tests: testsFor(l.tests, focus) });
+    return buildSystemPrompt({
+      mission: l, missionsSoFar: [l], doc: l.doc, focus, tests: testsFor(l.tests, focus), guide: guideFor(l.guide, focus),
+    });
   });
   const all = contexts.join("\n") + cleanTests(l.tests);
-  let leaked = [...secrets].filter((s) => all.includes(s));
-  check(leaked.length === 0, `${l.slug}: no stored answer reaches the AI (${leaked.slice(0, 5).join(", ")})`);
-  check(!/_unpack|_DATA|_TABLE|maketrans|mission_control import/.test(all), `${l.slug}: no decoder or answer table reaches the AI`);
+  if (l.student) {
+    // a real student's answers (long enough to be meaningful) must not appear, unless the sample happens to share them
+    const sampleText = l.main + l.tests;
+    const secrets = Object.values(l.student.answers).map((v) => pyRepr(v)).filter((r) => r.length > 3 && !sampleText.includes(r));
+    const leaked = secrets.filter((s) => all.includes(s));
+    check(leaked.length === 0, `${l.slug}: no real student's answer reaches the AI (${leaked.slice(0, 5).join(", ")})`);
+    check(!/\{\{\$/.test(all), `${l.slug}: no unfilled placeholder reaches the AI`);
+  } else {
+    console.log(`  (${l.slug}: no generator yet, skipping the answer checks)`);
+  }
+  check(!/_unpack|_DATA|_SALT|_TABLE|maketrans|hashlib|mission_control import/.test(all), `${l.slug}: no answer table or checker reaches the AI`);
   const withTests = l.doc.parts.filter((p) => testsFor(l.tests, [p]).length > 0).length;
   check(withTests === l.doc.parts.length, `${l.slug}: every part has test hints (${withTests}/${l.doc.parts.length})`);
+  if (l.guide) {
+    const withGuide = l.doc.parts.filter((p) => guideFor(l.guide, [p]).length > 0).length;
+    check(withGuide === l.doc.parts.length, `${l.slug}: every part has a guide section (${withGuide}/${l.doc.parts.length})`);
+  }
 }
 
 // 3. Finding the mission and the part

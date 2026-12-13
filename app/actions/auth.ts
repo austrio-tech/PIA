@@ -6,7 +6,7 @@ import { headers } from "next/headers";
 import { after } from "next/server";
 import { q } from "@/lib/db.ts";
 import { emailConfigured } from "@/lib/email.ts";
-import { sendPasswordReset, sendVerification, takeToken } from "@/lib/accountEmail.ts";
+import { notifyAdminsOfNewAgent, sendPasswordReset, sendVerification, takeToken } from "@/lib/accountEmail.ts";
 import {
   createSession,
   destroySession,
@@ -57,13 +57,15 @@ export async function signup(_prev: FormState, fd: FormData): Promise<FormState>
 
   const hash = await hashPassword(password);
   let userId: number | null = null;
+  let agentId = "";
   for (let i = 0; i < 5 && userId === null; i++) {
     try {
-      const rows = await q<{ id: number }>(
-        "insert into users (email, codename, agent_id, password_hash) values ($1, $2, $3, $4) returning id",
+      const rows = await q<{ id: number; agent_id: string }>(
+        "insert into users (email, codename, agent_id, password_hash) values ($1, $2, $3, $4) returning id, agent_id",
         [email, codename, newAgentId(), hash],
       );
       userId = rows[0].id;
+      agentId = rows[0].agent_id;
     } catch {
       // Either a rare agent ID clash (retry with a new one) or someone just took the email/codename.
       const again = await q("select 1 from users where email = $1 or lower(codename) = lower($2)", [email, codename]);
@@ -73,8 +75,13 @@ export async function signup(_prev: FormState, fd: FormData): Promise<FormState>
   if (userId === null) return { error: "Couldn't create the account. Please try again.", values };
 
   if (emailConfigured()) {
-    const newUser = { id: userId, email, codename };
-    after(() => sendVerification(newUser)); // after the page is sent: sign-up stays quick
+    const newUser = { id: userId, email, codename, agentId };
+    // After the page is sent, so sign-up stays quick. The confirm link goes first: it always gets a place in the
+    // day's email budget, the admin's notice only while there's room.
+    after(async () => {
+      await sendVerification(newUser);
+      await notifyAdminsOfNewAgent(newUser);
+    });
   }
   await createSession(userId);
   revalidatePath("/", "layout");

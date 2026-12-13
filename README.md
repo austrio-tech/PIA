@@ -17,14 +17,44 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   lessons are added and existing ones are updated. The upload is refused if it contains anything from
   `_instructor/`, a `solutions` folder, a `secret.txt`, or a `main.py` without `...` blanks. Caches and
   stray files are skipped. Each lesson's title, topic and teaser are read from the briefing in `main.py`.
-- **Download**: the lesson folder as a zip, plus a `conftest.py` stamped with the student's agent number.
+- **Every student gets their own values.** Lesson files are templates. Each lesson also has an **answer
+  generator** (`_instructor/generators/NN_<lesson>.js`), uploaded separately on the Admin page ("Answer
+  generators"). It is kept on the server, never downloaded and never put in git. At download time it runs
+  in a sealed sandbox (QuickJS) with a seed made from the student's agent number. That gives the same values
+  on every re-download, stores nothing, and takes a few milliseconds. A lesson can't be downloaded until its
+  generator is uploaded.
+  To change a lesson's values later, raise `version` in its generator. A changed file under an unchanged
+  version is refused, and students who downloaded an older version keep theirs.
+- **Download**: the student's own copy as a zip, plus a `conftest.py` stamped with their agent number.
+  The right answers are not in it: the tests hold only one-way checks, which can confirm a value but can't
+  be turned back into the answer.
 - **Debrief code**: when *every* test in `test_main.py` passes, pytest prints an 8-character code made from
-  the agent number and the mission. The student types it on the dashboard to log the mission. Codes only
-  work for the agent they were issued to. If `test_main.py` or `mission_control.py` was edited, no code is
-  given.
-- **Progress**: ranks go Recruit, Cadet (1), Field Agent (3), Special Agent (6), Senior Agent (10),
-  Section Chief (15), Spymaster (22). By default, missions unlock in order: a mission opens once the one
-  before it is logged. You can turn that off on the Admin page.
+  the agent number, the mission and the student's **right answers**. The server rebuilds it from the
+  generator, so a code can't be made without solving the mission, and it only works for the agent it was
+  issued to. If `test_main.py` or `mission_control.py` was edited, no code is given.
+- **Field guides**: each lesson's `guide.md` is shown at `/guide/<lesson>` to signed-in students who have
+  unlocked the mission. Every part is folded away behind "I'm stuck: show me". It teaches with different
+  example values, so it never gives anyone's answer. It's never put in the download.
+- **Levels and points**: every mission has a level: Beginner (10 points), Easy (15), Intermediate (25),
+  Hard (40), Veteran (60) or Hacker (100) (`lib/difficulty.ts`). Set it with the dropdown on the Admin page,
+  or with a `Difficulty: Easy` line in the briefing at the top of main.py (an upload without one keeps the
+  level you chose). The dashboard has a tab per level, and an agent can start at any level.
+- **Ranks** go by points: Recruit, Cadet (10), Field Agent (30), Special Agent (60), Senior Agent (100),
+  Section Chief (150), Spymaster (220). By default, missions unlock in order **within each level**: the first
+  mission of every level is open, and the next opens once the one before it (in that level) is logged.
+  You can turn that off on the Admin page.
+- **Agents and follows** (`/agents`): there's no list of agents. Search finds one agent by their exact codename
+  or agent ID (40 searches an hour). On a profile (`/agents/PIA-XXXXX`) anyone signed in sees the rank,
+  points, badges and follower count. Only the agent and the admin see who follows them and whom they follow.
+  Followers get an email when the agent is promoted (they can turn that off on the Account page).
+- **New missions**: a lesson's `published_at` is set the first time it goes live (re-uploading a fix, or hiding
+  and showing it, keeps that date). On the dashboard, a banner lists the missions that went live since the
+  agent's last visit, and a NEW tag stays on a mission (and its level tab) for 14 days or until it's downloaded.
+  Once the banner is on screen, the agent counts as having seen those missions. On the Admin page, "Announce new
+  missions" emails each agent who hasn't seen them (see Email below).
+- **Badges**: `components/AgentBadge.tsx` draws the Agency emblem as an SVG; the Account page shows an agent's
+  badges with PNG and SVG downloads. Who earns which badge is still to be decided (`lib/badges.ts`); for now
+  the admin has the Director badge.
 
 ## The Handler (chatbot)
 
@@ -35,9 +65,9 @@ moving to the next group when one is busy; and a memory of the last 3 questions 
 
 - **Focus.** It works out which mission and which part a question is about ("lock 3 of Operation Python
   Vault", "the third lock", "layer 4", "zone 2", a variable name, or a `test_lock3_...` failure). It then
-  sees only that mission's `main.py` (no answers in it) and, for that part, the hint messages of
-  `test_main.py` with every stored right answer cut out. It never sees `mission_control.py`. Missions
-  the student hasn't unlocked are off limits.
+  sees a **sample** agent's copy of that mission (never the asking student's own values), and for that part:
+  the hint messages of `test_main.py` and the field guide's section. It never sees `mission_control.py` or a
+  generator. Missions the student hasn't unlocked are off limits.
 - **No answers.** Its instructions forbid giving the finished value or line for any blank and keep it to
   Python and the missions. It's told to decline anything else. As a safety net, any line in a reply that fills in one of the
   mission's blanks (`vault_code = ...`) is blanked out before the student sees it, and flagged for you.
@@ -56,14 +86,31 @@ Variables. The emails are sent from the Google account that owns the script, and
 sends a day (about 100 for a personal Gmail account). Reset requests are limited to 3 an hour per email
 address and 10 an hour per network address.
 
+What it sends: the confirm-your-email link and password reset links; a welcome email when an agent confirms
+their email; a "new agent joined" email to every `ADMIN_EMAILS` address at each sign-up; and "X was promoted"
+to the followers of an agent who reaches a new rank (one email per follower, to confirmed addresses only).
+And, only when you press "Announce new missions" on the Admin page (`lib/announce.ts`): one email per agent
+listing the missions that went live since their last visit, with level, points and when each one opens. It
+goes only to agents with a confirmed email who haven't turned it off (Account page), aren't admins, haven't
+seen those missions on the dashboard, haven't had an email about them, and have at least one of them open
+now. Agents still working through earlier missions in that level get nothing. A press sends at most 60;
+pressing again later reaches only the agents still to go. Never BCC: Gmail counts every BCC address against the
+daily limit anyway, and one mistake would show every agent's address to the whole class.
+
+**Daily budget** (`EMAIL_DAILY_LIMIT`, default 100, counted over the last 24 hours). Confirm and reset links
+always go. Welcome emails and the admin's notices stop when 10% of the budget is left, follow emails at 30%
+(and at most 20 per promotion), new-mission announcements at 40%, so the links students need never run out. Agents can sign in without a
+confirmed email, so a full day never locks anyone out. The Admin page shows the day's count and what was held
+back. Set `EMAIL_DAILY_LIMIT=1500` if the script moves to a Google Workspace account.
+
 **OpenRouter's free limits apply to your whole site, not to each student.** With less than $10 of credit
 bought, the account gets about 50 free-model requests a day. That's enough to try it out, but not for a
 class. A one-time $10 top-up raises it to about 1,000 a day, and free models still cost nothing. When the
 limit is reached, students see "the handler's line is busy". You can change the model list with
 `OPENROUTER_MODELS`.
 
-**Limitation:** the code is computed on the student's own computer, so a student who reads `conftest.py`
-can forge it. Treat codes as a strong nudge, not proof. Answer-based codes are planned (see HANDOVER.md).
+**What this can't stop:** a friend or an AI chatbot writing the code for a student. Different values make
+copying answers useless, and the code needs the right answers, but nothing local can tell who typed them.
 
 ## Run it locally
 
@@ -75,19 +122,22 @@ npm run dev                    # http://localhost:3000
 ```
 
 With no `DATABASE_URL`, a built-in local database is stored in `website/.data/`, with no setup. Sign up with
-the email in `ADMIN_EMAILS` to get the Admin page.
+the email in `ADMIN_EMAILS` to get the Admin page. If your `.env` names your real (Neon) database, start the
+site with `PIA_LOCAL_DB=1` to use the built-in local database instead, so tests never touch live data
+(ignored on Vercel).
 
 Checks:
 
 ```bash
 npm run build          # type-check + production build
-npm run check:debrief  # real pytest on every lesson + solution: codes match, stubs locked, edits refused
-npm run check:handler  # Handler: parts found, questions focused, no stored answer reaches the AI, guard works
+npm run check:py       # the generators' Python rules (repr, //, %, round, str methods...) vs real Python
+npm run check:lessons  # for many made-up students: the real download, then real pytest on the blank copy,
+                       # the solution (prints the code the server expects), a friend's copy (must fail),
+                       # an edited test file (refused); no answer readable in the files
+npm run check:handler  # Handler: parts found, questions focused, no student's answer reaches the AI, guard works
 ```
 
-After adding or changing a lesson, run `npm run check:handler`. It checks that the Handler can split the
-new `main.py` into parts (the `# ---` / `# LOCK 3: TITLE` / `# ---` header blocks) and that none of its
-stored answers would reach the AI.
+After adding or changing a lesson, run `npm run check:lessons -- NN` and `npm run check:handler`.
 
 ## Deploy (free): Vercel + Neon
 
@@ -108,15 +158,27 @@ stored answers would reach the AI.
 4. **Deploy again** (so the new variables are used), open the site, and **sign up with that email**. With
    email set up, click the link in the confirmation email to open the Admin page. Without email, there's
    no confirmation, so sign up before you share the link.
-5. Open **Admin** and upload the `lessons/` folder. Share the link with your students.
+5. Open **Admin**, upload the `lessons/` folder, then the `_instructor/generators` folder under **Answer
+   generators**. Share the link with your students.
+
+The website repo can be public (this one is, for Vercel's free plan): it holds no answers. Generators and
+solutions stay in `_instructor/` and reach the site only through the Admin upload.
 
 Free-tier notes: Vercel's Hobby plan is for personal, non-commercial projects, which fits a free course.
-Neon's free plan gives 1 GB per project and pauses when idle, so the first visit after a quiet spell takes
-about a second longer. The lessons are tiny (about 50 KB each), so storage won't be a concern.
+Neon's free plan pauses when idle, so the first visit after a quiet spell takes about a second longer. The
+lessons are tiny (about 50 KB each), and students' values are never stored.
+
+## Many users
+
+The code is built to grow: values are computed (not stored), lessons and generators are cached in memory,
+the admin's agent list is paged, the hot queries are indexed, and old throttle rows and expired sessions are
+cleaned up as it goes. The free services are what run out first. Before a big class, plan to move to:
+Vercel Pro, a paid Neon plan (more storage and compute), a transactional email service (Apps Script sends
+about 100 emails a day), paid AI models for the Handler, and bot protection on sign-up (Vercel BotID or
+Firewall).
 
 ## Later
 
-- Answer-based debrief codes (the lessons store one-way answer fingerprints; the server holds an answer key).
 - Optional `main.py` upload with each debrief, so the instructor can review work.
 
 ## Layout
@@ -126,17 +188,29 @@ app/                  pages (landing, signup, login, dashboard, account, admin) 
 app/api/lessons/[slug]/download/route.ts   personalised zip download
 app/api/handler/route.ts   the Handler: asks the AI, checks the reply, saves the conversation
 app/handler/page.tsx  the chat page (components/HandlerChat.tsx, components/Markdown.tsx)
+app/admin/page.tsx    lessons, answer generators, settings, the Handler log, agents (paged, searchable)
 lib/db.ts             Neon (production) or embedded PGlite (local); schema auto-created
 lib/auth.ts           scrypt passwords, database sessions, login throttle
 lib/email.ts          Google Apps Script mailer (port of send_google_email) + the email templates
-lib/accountEmail.ts   confirm-email and password-reset links (single-use, only a hash is stored)
+lib/accountEmail.ts   every email the site sends, within the daily budget; confirm and reset links (single-use,
+                      only a hash is stored); welcome, new-agent notice, follow notifications
+lib/announce.ts       "Announce new missions": who is waiting and hasn't seen the new missions, one email each
+lib/difficulty.ts     the six levels and their points
+lib/follows.ts        exact agent search, follows, profiles (who may see the lists)
+lib/badges.ts         who has which badge (components/AgentBadge.tsx draws it, BadgeDownload.tsx saves it)
+app/agents/           agent search, your followers and following, profiles
 app/forgot, app/reset, app/verify-email   the "forgot password" and "confirm email" pages
 lib/lessons.ts        upload parsing and safety checks
+lib/variants/         per-student values: prelude.ts (Python rules + seeded random, shared by the server
+                      and the sandbox), py.ts (repr), sandbox.ts (QuickJS), build.ts (fill the templates,
+                      one-way checks, sealed pictures), store.ts (lessons + generators, cached; upload checks)
 lib/debrief.ts        debrief codes + the conftest.py template (Python and TypeScript must agree)
 lib/package.ts        builds the download zip
-lib/progress.ts       mission board, unlocking, ranks
+lib/progress.ts       mission board, unlocking within levels, points, ranks
+app/guide/[slug]      the field guide page
 lib/handler/          the Handler: mission.ts (what it may see, focus), prompt.ts (its rules),
-                      llm.ts (OpenRouter), guard.ts (blanks out answers), store.ts (database)
-scripts/check-debrief.mjs   end-to-end check against the real lessons and solutions
+                      llm.ts (OpenRouter), guard.ts (blanks out answers), store.ts (database, sample copy)
+scripts/check-py.mjs        the prelude vs real Python
+scripts/check-lessons.mjs   the lessons' quality bar (real downloads, real pytest, many students)
 scripts/check-handler.mjs   Handler check against the real lessons (no AI calls)
 ```

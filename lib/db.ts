@@ -8,7 +8,7 @@ import { neon } from "@neondatabase/serverless";
 export type Row = Record<string, unknown>;
 type Runner = (text: string, params: unknown[]) => Promise<Row[]>;
 
-const SCHEMA_VERSION = "3";
+const SCHEMA_VERSION = 6;
 
 const DDL = [
   `create table if not exists app_settings (
@@ -90,10 +90,60 @@ const DDL = [
      expires_at timestamptz not null,
      created_at timestamptz not null default now()
    )`,
+  // v4: per-student values. Each lesson's generator (the instructor's answer key) is uploaded on the Admin
+  // page and kept here, every version of it, so students on an older version still get their debrief.
+  // Students' values are never stored: they're rebuilt from a seed whenever needed.
+  `create table if not exists lesson_generators (
+     slug text not null,
+     version integer not null,
+     code text not null,
+     sample text not null,
+     created_at timestamptz not null default now(),
+     primary key (slug, version)
+   )`,
+  // v4: indexes for many users (sign-outs, throttles, the admin's question list).
+  `create index if not exists sessions_user on sessions (user_id)`,
+  `create index if not exists attempts_created on attempts (created_at)`,
+  `create index if not exists chat_messages_reply on chat_messages (reply_to)`,
+  `create index if not exists chat_messages_created on chat_messages (created_at)`,
+  `create index if not exists completions_lesson on completions (lesson_id)`,
+  `create index if not exists downloads_lesson on downloads (lesson_id)`,
+  // v5: difficulty levels (points per level live in lib/difficulty.ts), follows, promotions.
+  `alter table lessons add column if not exists difficulty text not null default 'beginner'`,
+  `alter table users add column if not exists notify_follows boolean not null default true`,
+  `create table if not exists follows (
+     follower_id integer not null references users(id) on delete cascade,
+     followee_id integer not null references users(id) on delete cascade,
+     created_at timestamptz not null default now(),
+     primary key (follower_id, followee_id),
+     check (follower_id <> followee_id)
+   )`,
+  `create index if not exists follows_followee on follows (followee_id)`,
+  // One row per promotion: shown to followers on /agents, and counts the follow emails sent or skipped.
+  `create table if not exists rank_ups (
+     id serial primary key,
+     user_id integer not null references users(id) on delete cascade,
+     rank text not null,
+     points integer not null,
+     emails_sent integer not null default 0,
+     emails_skipped integer not null default 0,
+     created_at timestamptz not null default now()
+   )`,
+  `create index if not exists rank_ups_user on rank_ups (user_id, created_at)`,
+  // v6: new missions. published_at = when a lesson first went live (null for lessons live before v6: never "new").
+  // missions_seen_at = the agent has seen every mission that went live up to this time (existing agents: the
+  // upgrade; new agents: sign-up). missions_emailed_at = the newest mission their last "new missions" email covered.
+  `alter table lessons add column if not exists published_at timestamptz`,
+  `alter table users add column if not exists missions_seen_at timestamptz not null default now()`,
+  `alter table users add column if not exists missions_emailed_at timestamptz`,
+  `alter table users add column if not exists notify_missions boolean not null default true`,
 ];
 
 async function makeRunner(): Promise<Runner> {
-  const url = process.env.DATABASE_URL;
+  // PIA_LOCAL_DB=1 forces the embedded local database even when .env names a real one, so local tests
+  // never touch live data. Ignored on Vercel.
+  const forceLocal = process.env.PIA_LOCAL_DB === "1" && !process.env.VERCEL;
+  const url = forceLocal ? "" : process.env.DATABASE_URL;
   if (url) {
     const sql = neon(url);
     return async (text, params) => (await sql.query(text, params)) as Row[];
@@ -114,15 +164,17 @@ async function makeRunner(): Promise<Runner> {
 async function ensureSchema(run: Runner) {
   try {
     const rows = await run("select value from app_settings where key = 'schema_version'", []);
-    if (rows[0]?.value === SCHEMA_VERSION) return;
+    // Newer or equal: nothing to do. Every change is additive, so code that is older than the database
+    // (a preview and the live site can share one database) works as it is, and never rolls the version back.
+    if (Number(rows[0]?.value) >= SCHEMA_VERSION) return;
   } catch {
     // First run: the table doesn't exist yet.
   }
   for (const stmt of DDL) await run(stmt, []);
   await run(
     `insert into app_settings (key, value) values ('schema_version', $1)
-     on conflict (key) do update set value = excluded.value`,
-    [SCHEMA_VERSION],
+     on conflict (key) do update set value = greatest(app_settings.value::int, excluded.value::int)::text`,
+    [String(SCHEMA_VERSION)],
   );
 }
 
@@ -148,9 +200,17 @@ export async function q<T = Row>(text: string, params: unknown[] = []): Promise<
   return (await run(text, params)) as T[];
 }
 
+// Settings change rarely and are read on most pages: keep them for 30 seconds per server instance.
+const SETTINGS_TTL_MS = 30_000;
+const settingsCache = new Map<string, { value: string | null; at: number }>();
+
 export async function getSetting(key: string, fallback: string): Promise<string> {
+  const hit = settingsCache.get(key);
+  if (hit && Date.now() - hit.at < SETTINGS_TTL_MS) return hit.value ?? fallback;
   const rows = await q<{ value: string }>("select value from app_settings where key = $1", [key]);
-  return rows[0]?.value ?? fallback;
+  const value = rows[0]?.value ?? null;
+  settingsCache.set(key, { value, at: Date.now() });
+  return value ?? fallback;
 }
 
 export async function setSetting(key: string, value: string): Promise<void> {
@@ -159,4 +219,5 @@ export async function setSetting(key: string, value: string): Promise<void> {
      on conflict (key) do update set value = excluded.value`,
     [key, value],
   );
+  settingsCache.set(key, { value, at: Date.now() });
 }

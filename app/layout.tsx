@@ -31,6 +31,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <>
                   <Link href="/dashboard">Missions</Link>
                   <Link href="/handler">Handler</Link>
+                  <Link href="/agents">Agents</Link>
                   {user.isAdmin && <Link href="/admin">Admin</Link>}
                   <Link href="/account">Account</Link>
                   <form action={logout}>

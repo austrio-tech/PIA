@@ -9,6 +9,7 @@ import { askModel, handlerConfigured, HandlerError, type ChatMessage } from "@/l
 import { redactBlanks } from "@/lib/handler/guard.ts";
 import {
   dailyLimit,
+  guideFor,
   handlerEnabled,
   lessonSources,
   MAX_QUESTION_CHARS,
@@ -68,9 +69,9 @@ export async function POST(req: Request) {
   const mission = named ?? picked;
   if (!mission) return fail("Pick one of your missions first.", 400);
 
-  const sources = await lessonSources(mission.id);
+  const sources = await lessonSources(mission.slug);
   if (!sources) return fail("That mission has no briefing on file. Tell your instructor.", 404);
-  const { doc, tests } = sources;
+  const { doc, tests, guide } = sources;
 
   // Which part: one named in the question, otherwise the one picked in the chat.
   let focus = detectParts(message, doc);
@@ -85,6 +86,7 @@ export async function POST(req: Request) {
     doc,
     focus,
     tests: testsFor(tests, focus),
+    guide: guideFor(guide, focus),
   });
   const history = await recentTurns(user.id, mission.id);
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...history, { role: "user", content: message }];

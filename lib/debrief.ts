@@ -1,18 +1,18 @@
 // Debrief codes: how a student proves a mission is done.
 //
-// Every lesson download is stamped with the student's agent ID: the site adds
-// a conftest.py (a pytest plugin file) to the zip. When every test in
-// test_main.py passes, pytest prints a short code computed from the agent ID
-// and the mission. The student types it on the portal, and the server
-// recomputes it here. A code only works for the agent it was issued to, so
-// codes can't be swapped between students.
+// Every download is that student's own copy (lib/variants/build.ts): their values, and a conftest.py
+// (a pytest plugin file) stamped with their agent ID. Each test that checks an answer records the
+// student's value once it's right (mission_control._same). When every test passes, pytest prints a
+// short code made from the agent ID, the mission and those right values. The server rebuilds it from
+// the lesson generator's answers. So a code can't be made without the right answers, and it only
+// works for the agent it was issued to.
 //
-// The Python in conftestFor() and debriefCode() below MUST compute the same
-// code. scripts/check-debrief.mjs checks that they agree.
+// The Python in conftestFor() and debriefCode() below MUST compute the same code.
+// scripts/check-lessons.mjs checks that they agree, with real pytest.
 
 import { createHash } from "node:crypto";
 
-const CODE_VERSION = "1";
+const CODE_VERSION = "2";
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; // RFC 4648, as Python's base64.b32encode
 
 function base32(bytes: Uint8Array): string {
@@ -31,9 +31,9 @@ function base32(bytes: Uint8Array): string {
   return out;
 }
 
-/** The code a student's pytest run prints, e.g. "K7QM-2XRA". */
-export function debriefCode(agentId: string, slug: string): string {
-  const raw = `PIA-DEBRIEF|${CODE_VERSION}|${agentId}|${slug}`;
+/** The code a student's pytest run prints, e.g. "K7QM-2XRA". `proof` comes from answerProof() (lib/variants/build.ts). */
+export function debriefCode(agentId: string, slug: string, proof: string): string {
+  const raw = `PIA-DEBRIEF|${CODE_VERSION}|${agentId}|${slug}|${proof}`;
   const b = base32(createHash("sha256").update(raw, "utf8").digest()).slice(0, 8);
   return `${b.slice(0, 4)}-${b.slice(4)}`;
 }
@@ -72,6 +72,7 @@ export function conftestFor(opts: {
   slug: string;
   number: number;
   seals: Record<string, string>;
+  needed: string[]; // the answer names; every one must be right for the code
 }): string {
   const agent = safe(opts.agentId);
   const slug = safe(opts.slug);
@@ -80,6 +81,7 @@ export function conftestFor(opts: {
   const seals = Object.entries(opts.seals)
     .map(([name, digest]) => `    "${safe(name)}": "${safe(digest)}",`)
     .join("\n");
+  const needed = opts.needed.map((n) => `    "${n.replace(/[^A-Za-z0-9_]/g, "")}",`).join("\n");
 
   return `# =====================================================================
 #   PYTHON INTELLIGENCE AGENCY  ::  FIELD KIT
@@ -97,6 +99,7 @@ import ast
 import base64
 import hashlib
 import os
+import sys
 
 _AGENT = "${agent}"
 _MISSION = "${slug}"
@@ -104,6 +107,9 @@ _NUMBER = "${nn}"
 _ISSUED = {
 ${seals}
 }
+_NEEDED = [
+${needed}
+]
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -131,7 +137,12 @@ def _roster():
 
 
 def _tag():
-    raw = "PIA-DEBRIEF|${CODE_VERSION}|%s|%s" % (_AGENT, _MISSION)
+    control = sys.modules.get("mission_control")
+    seen = getattr(control, "_seen", None)
+    if not isinstance(seen, dict) or any(not isinstance(seen.get(n), str) for n in _NEEDED):
+        return None
+    proof = "|".join("%s=%s" % (n, seen[n]) for n in sorted(_NEEDED))
+    raw = "PIA-DEBRIEF|${CODE_VERSION}|%s|%s|%s" % (_AGENT, _MISSION, proof)
     digest = hashlib.sha256(raw.encode("utf-8")).digest()
     letters = base64.b32encode(digest).decode("ascii")[:8]
     return letters[:4] + "-" + letters[4:]
@@ -165,6 +176,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             tr.write_line("  The debrief code is only issued for the original files.")
             tr.write_line("  Download the mission again from the portal, copy your main.py")
             tr.write_line("  into the fresh folder, and run the tests again.")
+        elif needed and trouble == 0 and needed <= passed_names and _tag() is None:
+            tr.write_line("  Every test passed, but the debrief code couldn't be made.")
+            tr.write_line("  Run all the tests together, from inside this folder:  python -m pytest -v")
         elif needed and trouble == 0 and needed <= passed_names:
             tr.write_line("  MISSION %s COMPLETE. Every test passed." % _NUMBER, green=True, bold=True)
             tr.write_line("")

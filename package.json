@@ -8,13 +8,16 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "check:debrief": "node scripts/check-debrief.mjs ../lessons ../_instructor/solutions",
-    "check:handler": "node scripts/check-handler.mjs ../lessons"
+    "check:py": "node scripts/check-py.mjs",
+    "check:lessons": "node scripts/check-lessons.mjs",
+    "check:handler": "node scripts/check-handler.mjs ../lessons ../_instructor/generators"
   },
   "dependencies": {
+    "@jitl/quickjs-singlefile-cjs-release-sync": "0.32.0",
     "@neondatabase/serverless": "^1.2.2",
     "fflate": "^0.8.4",
     "next": "^16.5.1",
+    "quickjs-emscripten-core": "0.32.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

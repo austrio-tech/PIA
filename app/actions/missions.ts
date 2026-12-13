@@ -1,10 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { q } from "@/lib/db.ts";
 import { recentAttempts, recordAttempt, requireUser } from "@/lib/auth.ts";
-import { codesMatch, debriefCode, normalizeCode } from "@/lib/debrief.ts";
-import { missionBoard, pad2, rankFor } from "@/lib/progress.ts";
+import { codesMatch, normalizeCode } from "@/lib/debrief.ts";
+import { boardPoints, missionBoard, pad2, rankFor } from "@/lib/progress.ts";
+import { expectedCodes } from "@/lib/variants/store.ts";
+import { notifyFollowers } from "@/lib/accountEmail.ts";
+import { emailConfigured } from "@/lib/email.ts";
 import type { FormState } from "./auth.ts";
 
 const MAX_WRONG_PER_HOUR = 12;
@@ -26,7 +30,10 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
   if ((await recentAttempts("debrief", subject, 60)) >= MAX_WRONG_PER_HOUR)
     return { error: "Too many wrong codes this hour. Take a break and try again later." };
 
-  if (!codesMatch(debriefCode(user.agent_id, slug), typed)) {
+  // The code is built from this agent's right answers. Every stored version of the lesson is tried, so a
+  // student who downloaded before the instructor changed the lesson still gets through.
+  const expected = await expectedCodes(slug, user.agent_id);
+  if (!expected.some((code) => codesMatch(code, typed))) {
     await recordAttempt("debrief", subject);
     return {
       error:
@@ -36,12 +43,49 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
     };
   }
 
-  const before = board.filter((m) => m.status === "complete").length;
-  await q("insert into completions (user_id, lesson_id) values ($1, $2) on conflict do nothing", [user.id, mission.id]);
+  const logged = await q("insert into completions (user_id, lesson_id) values ($1, $2) on conflict do nothing returning 1", [
+    user.id,
+    mission.id,
+  ]);
   revalidatePath("/dashboard");
+  if (!logged.length) return { ok: "This mission is already logged." }; // a second tab got there first
 
+  const before = boardPoints(board);
   const oldRank = rankFor(before);
-  const newRank = rankFor(before + 1);
-  const promo = newRank.name !== oldRank.name ? ` Promotion: you are now a ${newRank.name}.` : "";
-  return { ok: `Mission ${pad2(mission.number)} logged.${promo}` };
+  const newRank = rankFor(before + mission.points);
+  let promo = "";
+  if (newRank.name !== oldRank.name) {
+    promo = ` Promotion: you are now a ${newRank.name}.`;
+    const row = await q<{ id: number }>("insert into rank_ups (user_id, rank, points) values ($1, $2, $3) returning id", [
+      user.id,
+      newRank.name,
+      newRank.points,
+    ]);
+    if (emailConfigured()) {
+      const agent = { id: user.id, codename: user.codename, agentId: user.agent_id };
+      after(() => notifyFollowers(row[0].id, agent, newRank.name, newRank.points));
+    }
+  }
+  return { ok: `Mission ${pad2(mission.number)} logged: +${mission.points} pts.${promo}` };
+}
+
+/**
+ * The dashboard showed this agent the missions that went live up to `upTo` (the newest one it listed as new), so
+ * they've seen them: no "new missions" email about those. Called by the page once it's on screen, not while it renders.
+ */
+export async function markMissionsSeen(upTo: string): Promise<void> {
+  const user = await requireUser();
+  const at = new Date(String(upTo).slice(0, 40));
+  if (Number.isNaN(at.getTime())) return;
+  await q("update users set missions_seen_at = greatest(missions_seen_at, least($2::timestamptz, now())) where id = $1", [
+    user.id,
+    at.toISOString(),
+  ]);
+}
+
+/** Account page: "Email me about new missions". */
+export async function setNotifyMissions(fd: FormData): Promise<void> {
+  const user = await requireUser();
+  await q("update users set notify_missions = $1 where id = $2", [fd.get("value") === "true", user.id]);
+  revalidatePath("/account");
 }
