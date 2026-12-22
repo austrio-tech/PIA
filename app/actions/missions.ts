@@ -5,7 +5,7 @@ import { after } from "next/server";
 import { q } from "@/lib/db.ts";
 import { recentAttempts, recordAttempt, requireUser } from "@/lib/auth.ts";
 import { codesMatch, normalizeCode } from "@/lib/debrief.ts";
-import { boardPoints, missionBoard, pad2, rankFor } from "@/lib/progress.ts";
+import { boardStanding, keptRanks, missionBoard, pad2, rankFor } from "@/lib/progress.ts";
 import { expectedCodes } from "@/lib/variants/store.ts";
 import { notifyFollowers } from "@/lib/accountEmail.ts";
 import { emailConfigured } from "@/lib/email.ts";
@@ -50,11 +50,12 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
   revalidatePath("/dashboard");
   if (!logged.length) return { ok: "This mission is already logged." }; // a second tab got there first
 
-  const before = boardPoints(board);
-  const oldRank = rankFor(before);
-  const newRank = rankFor(before + mission.points);
+  const kept = (await keptRanks([user.id])).get(user.id) ?? [];
+  const boardNow = board.map((m) => (m.id === mission.id ? { ...m, status: "complete" as const } : m));
+  const oldRank = rankFor(boardStanding(board, kept));
+  const newRank = rankFor(boardStanding(boardNow, kept));
   let promo = "";
-  if (newRank.name !== oldRank.name) {
+  if (newRank.level > oldRank.level) {
     promo = ` Promotion: you are now a ${newRank.name}.`;
     const row = await q<{ id: number }>("insert into rank_ups (user_id, rank, points) values ($1, $2, $3) returning id", [
       user.id,

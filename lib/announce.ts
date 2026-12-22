@@ -9,7 +9,7 @@
 
 import { q } from "./db.ts";
 import { adminEmails } from "./auth.ts";
-import { boardPoints, buildBoard, pad2, rankFor, sequentialUnlock, unseenMissions, type BoardRow } from "./progress.ts";
+import { boardStanding, buildBoard, keptRanks, pad2, rankFor, sequentialUnlock, unseenMissions, type BoardRow } from "./progress.ts";
 import { tierOf, type TierKey } from "./difficulty.ts";
 import { deliver, mailRoom } from "./accountEmail.ts";
 import { newMissionsMessage, siteUrl, type NewMissionLine } from "./email.ts";
@@ -95,7 +95,7 @@ export async function planAnnouncement(): Promise<AnnouncePlan> {
   if (!agents.length) return plan;
 
   const ids = agents.map((a) => a.id);
-  const [completions, downloads, sequential] = await Promise.all([
+  const [completions, downloads, sequential, kept] = await Promise.all([
     q<{ user_id: number; lesson_id: number; completed_at: string }>(
       "select user_id, lesson_id, completed_at from completions where user_id = any($1::int[])",
       [ids],
@@ -105,6 +105,7 @@ export async function planAnnouncement(): Promise<AnnouncePlan> {
       [ids],
     ),
     sequentialUnlock(),
+    keptRanks(ids),
   ]);
   const done = new Map(completions.map((c) => [`${c.user_id}:${c.lesson_id}`, c.completed_at]));
   const got = new Map(downloads.map((d) => [`${d.user_id}:${d.lesson_id}`, d.first_at]));
@@ -127,7 +128,7 @@ export async function planAnnouncement(): Promise<AnnouncePlan> {
       plan.notWaiting++;
       continue;
     }
-    const points = boardPoints(board);
+    const rank = rankFor(boardStanding(board, kept.get(a.id) ?? []));
     plan.recipients.push({
       userId: a.id,
       email: a.email,
@@ -140,8 +141,8 @@ export async function planAnnouncement(): Promise<AnnouncePlan> {
         opensAfter: m.status === "locked" && m.lockedBy !== null ? pad2(m.lockedBy) : null,
       })),
       newest: new Date(Math.max(...unseen.map((m) => time(m.publishedAt)))).toISOString(),
-      points,
-      rank: rankFor(points).name,
+      points: rank.points,
+      rank: rank.name,
       tier: open[0].difficulty,
     });
   }

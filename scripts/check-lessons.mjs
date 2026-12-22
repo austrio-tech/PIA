@@ -7,7 +7,7 @@
 //   - an edited test_main.py: the code is refused
 //   - no placeholder left, ASCII only, and no answer readable in test_main.py / mission_control.py / conftest.py
 //
-//   node scripts/check-lessons.mjs [NN ...] [--seeds 12] [--keep]
+//   node scripts/check-lessons.mjs [NN ...] [--seeds 12] [--jobs 6] [--keep]
 //   (paths: ../lessons, ../_instructor/solutions, ../_instructor/generators)
 
 import { spawn } from "node:child_process";
@@ -26,14 +26,15 @@ import { debriefCode } from "../lib/debrief.ts";
 const args = process.argv.slice(2);
 const flag = (name, dflt) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : dflt; };
 const SEEDS = Number(flag("--seeds", 12));
+const PARALLEL = Number(flag("--jobs", 6)); // students checked at the same time (lower it on a busy machine)
 const keep = args.includes("--keep") && args.splice(args.indexOf("--keep"), 1);
-const only = args.filter((a) => /^\d{2}/.test(a)).map((a) => a.slice(0, 2));
+const only = args.filter((a) => /^\d{2,3}(_|$)/.test(a)).map((a) => a.match(/^\d+/)[0]);
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const lessonsDir = join(ROOT, "lessons");
 const solutionsDir = join(ROOT, "_instructor", "solutions");
 const generatorsDir = join(ROOT, "_instructor", "generators");
 const scratch = mkdtempSync(join(tmpdir(), "pia-lessons-"));
-const PARALLEL = 6;
+
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -41,7 +42,10 @@ function walk(dir) {
     return statSync(full).isDirectory() ? walk(full) : [full];
   });
 }
-const upload = walk(lessonsDir).map((full) => ({
+// Only the asked-for lessons are read, so one lesson can be checked while others are still being written.
+const wanted = (dir) => !only.length || only.includes(dir.match(/^\d+/)?.[0]);
+const upload = readdirSync(lessonsDir).filter(wanted).map((d) => join(lessonsDir, d)).filter((d) => statSync(d).isDirectory())
+  .flatMap(walk).map((full) => ({
   path: relative(dirname(lessonsDir), full).replace(/\\/g, "/"),
   data: new Uint8Array(readFileSync(full)),
 }));
@@ -79,7 +83,7 @@ async function pool(items, worker) {
 
 let totalFailures = 0;
 for (const lesson of parsed.lessons) {
-  const nn = lesson.slug.slice(0, 2);
+  const nn = lesson.slug.match(/^\d+/)[0];
   if (only.length && !only.includes(nn)) continue;
   const genPath = join(generatorsDir, `${lesson.slug}.js`);
   const solPath = join(solutionsDir, lesson.slug, "main.py");

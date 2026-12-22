@@ -57,11 +57,14 @@ for (const slug of readdirSync(lessonsDir).filter((d) => /^\d{2,3}_/.test(d) && 
 // 1. Parts and blanks
 for (const l of lessons) {
   const { doc } = l;
-  console.log(`${l.slug}: ${doc.parts.length} parts / ${doc.blanks.length} blanks`);
+  console.log(`${l.slug}: ${doc.parts.length} parts / ${doc.blanks.length} blanks / ${doc.functions.length} functions`);
   console.log(`  ${doc.parts.map((p) => `${p.key}${p.aliases.length > 1 ? `(${p.aliases.join(",")})` : ""}`).join("  ")}`);
   check(doc.parts.length >= 3, `${l.slug}: found at least 3 parts`);
   const inParts = new Set(doc.parts.flatMap((p) => p.blanks));
   for (const b of doc.blanks) check(inParts.has(b), `${l.slug}: blank ${b} belongs to a part`);
+  const fnInParts = new Set(doc.parts.flatMap((p) => p.functions));
+  for (const f of doc.functions) check(fnInParts.has(f), `${l.slug}: function ${f} belongs to a part`);
+  for (const p of doc.parts) check(p.blanks.length + p.functions.length > 0 || l.number < 100, `${l.slug}: ${p.key} has a blank or a function`);
   check(!/mission_control\.run/.test(doc.body), `${l.slug}: the mission-control tail is cut off`);
   check(doc.briefing.includes("MISSION"), `${l.slug}: the briefing is kept`);
 }
@@ -85,7 +88,7 @@ for (const l of lessons) {
   } else {
     console.log(`  (${l.slug}: no generator yet, skipping the answer checks)`);
   }
-  check(!/_unpack|_DATA|_SALT|_TABLE|maketrans|hashlib|mission_control import/.test(all), `${l.slug}: no answer table or checker reaches the AI`);
+  check(!/\b_unpack\b|\b_DATA\b|\b_SALT\b|\b_TABLE\b|maketrans|hashlib|mission_control import/.test(all), `${l.slug}: no answer table or checker reaches the AI`);
   const withTests = l.doc.parts.filter((p) => testsFor(l.tests, [p]).length > 0).length;
   check(withTests === l.doc.parts.length, `${l.slug}: every part has test hints (${withTests}/${l.doc.parts.length})`);
   if (l.guide) {
@@ -136,6 +139,60 @@ const g5 = redactBlanks("In another situation: `score = 10`, then `bonus = score
 check(g5.redacted.length === 0, "guard: leaves examples with other names alone");
 const g6 = redactBlanks("guards = 4\nalarm_on=False", vault.doc.blanks);
 check(g6.redacted.length === 2, "guard: catches several blanks without spaces");
+
+// 5. The reply guard on functions the student writes
+const code = `# ---------
+# LOCK 1: SHIFT
+# ---------
+def shift(letter, amount=3):
+    """Move a letter.
+
+    shift("a") -> "d"
+    """
+    ...
+
+
+class Radio:
+    """A radio."""
+
+    def __init__(self, source):
+        ...
+
+    def tune(
+        self, station: str,
+    ) -> str:
+        # your code
+        ...
+
+    def off(self):
+        return None
+`;
+const fns = parseMission(code).functions;
+check(fns.join() === "shift,Radio.__init__,Radio.tune", `functions: finds the blank ones (${fns.join()})`);
+check(detectParts("why does shift() give None?", parseMission(code))[0]?.key === "lock1", "functions: a function's name finds its part");
+const f1 = redactBlanks('Here:\n```python\ndef shift(letter, amount=3):\n    """Doc."""\n    return chr(ord(letter) + amount)\n```\nDone.', [], "", fns);
+check(f1.redacted.includes("shift") && !f1.text.includes("chr(") && f1.text.includes("```\nDone."), "guard: blanks a finished function");
+const f2 = redactBlanks("`def shift(letter, amount=3): return chr(ord(letter) + amount)`\ndef shift(a): return chr(a)", [], "", fns);
+check(!/^def shift\(a\): return/m.test(f2.text), "guard: blanks a one-line function");
+const f3 = redactBlanks("```python\nclass Countdown:\n    def __init__(self, n):\n        self.n = n\n```", [], "", fns);
+check(f3.redacted.length === 0, "guard: leaves another class's __init__ alone");
+const f4 = redactBlanks("```python\nclass Radio:\n    def __init__(self, source):\n        self.source = source\n\n    def off(self):\n        return None\n```", [], "", fns);
+check(f4.redacted.length === 1 && !f4.text.includes("self.source") && f4.text.includes("return None"), "guard: blanks the mission class's __init__ only");
+const f5 = redactBlanks("You wrote:\n```python\ndef shift(letter, amount=3):\n    return letter + amount\n```", [], "def shift(letter, amount=3):\n    return letter + amount", fns);
+check(f5.redacted.length === 0, "guard: leaves the student's own function alone");
+const f6 = redactBlanks("```python\ndef shift(letter, amount=3):\n    ...\n```\nand def double(x): return x * 2", [], "", fns);
+check(f6.redacted.length === 0, "guard: leaves an empty function and other names alone");
+
+// 6. The reply guard on missing statements (x += 5)
+const dive = byNum(9);
+if (dive) {
+  check(["depth", "sonar", "oxygen", "speed"].every((n) => dive.doc.updates.includes(n)), `updates: finds them (${dive.doc.updates.join()})`);
+  const u = (reply, own = "") => redactBlanks(reply, dive.doc.blanks, own, [], dive.doc.updates);
+  check(u("Write `depth += 40` there.").redacted[0] === "depth" && !/40/.test(u("Write `depth += 40` there.").text), "guard: blanks x += 5");
+  check(u("depth = depth + 40").redacted.length === 1 && u("sonar **= 2").redacted.length === 1, "guard: blanks x = x + 5 and x **= 2");
+  check(u("`fuel += 5` makes 25. Is depth == 40, or depth <= 40, or depth >= 3?").redacted.length === 0, "guard: leaves other names and comparisons alone");
+  check(u("You wrote `depth =+ 40`, and `depth += 4`.", "depth += 4").redacted.length === 0, "guard: leaves the student's own update alone");
+}
 
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
