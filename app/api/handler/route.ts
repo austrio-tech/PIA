@@ -100,7 +100,7 @@ export async function POST(req: Request) {
     return fail("The handler's line went dead. Try again in a minute.", 502);
   }
 
-  const { text, redacted } = redactBlanks(raw, doc.blanks, message);
+  const { text, redacted } = redactBlanks(raw, doc.blanks, message, doc.functions, doc.updates);
   const focusLabel = focus.map((p) => p.label).join(" + ");
   const saved = await saveExchange({
     userId: user.id,

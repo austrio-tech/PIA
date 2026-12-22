@@ -7,8 +7,7 @@
 import { q } from "./db.ts";
 import { adminEmails, recentAttempts, recordAttempt, type User } from "./auth.ts";
 import { emailConfigured } from "./email.ts";
-import { pointsOf, rankFor, type Rank } from "./progress.ts";
-import { pointsSql } from "./difficulty.ts";
+import { STANDING_SQL, rankFor, type Rank, type Standing } from "./progress.ts";
 
 const SEARCHES_PER_HOUR = 40;
 
@@ -22,11 +21,10 @@ export function normalizeAgentId(text: string): string | null {
   return m ? `PIA-${m[1]}` : null;
 }
 
-// The agent's points, worked out in SQL from their completions and each lesson's level.
-const POINTS = `(select coalesce(sum(${pointsSql("l")}), 0)::int from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id)`;
+type AgentRow = { id: number; codename: string; agent_id: string } & Standing;
 
-function card(r: { id: number; codename: string; agent_id: string; points: number }): AgentCard {
-  return { id: r.id, codename: r.codename, agentId: r.agent_id, points: r.points, rank: rankFor(r.points).name };
+function card(r: AgentRow): AgentCard {
+  return { id: r.id, codename: r.codename, agentId: r.agent_id, points: r.points, rank: rankFor(r).name };
 }
 
 export type SearchResult = { agent: AgentCard | null; throttled: boolean };
@@ -40,8 +38,8 @@ export async function findAgent(viewer: User, query: string): Promise<SearchResu
       return { agent: null, throttled: true };
     await recordAttempt("agent-search", String(viewer.id));
   }
-  const rows = await q<{ id: number; codename: string; agent_id: string; points: number }>(
-    `select u.id, u.codename, u.agent_id, ${POINTS} as points from users u
+  const rows = await q<AgentRow>(
+    `select u.id, u.codename, u.agent_id, ${STANDING_SQL} from users u
       where u.agent_id = $1 or lower(u.codename) = lower($2) limit 1`,
     [normalizeAgentId(text) ?? "", text],
   );
@@ -67,11 +65,8 @@ export type ListedAgent = AgentCard & { since: string; lastPromotion: { rank: st
 /** Who follows this agent ("followers") or whom they follow ("following"), newest first, with each one's rank. */
 export async function followList(userId: number, which: "followers" | "following"): Promise<ListedAgent[]> {
   const [mine, other] = which === "followers" ? ["followee_id", "follower_id"] : ["follower_id", "followee_id"];
-  const rows = await q<{
-    id: number; codename: string; agent_id: string; points: number; since: string;
-    promo_rank: string | null; promo_at: string | null;
-  }>(
-    `select u.id, u.codename, u.agent_id, ${POINTS} as points, f.created_at as since,
+  const rows = await q<AgentRow & { since: string; promo_rank: string | null; promo_at: string | null }>(
+    `select u.id, u.codename, u.agent_id, ${STANDING_SQL}, f.created_at as since,
             p.rank as promo_rank, p.created_at as promo_at
        from follows f
        join users u on u.id = f.${other}
@@ -106,11 +101,11 @@ export type Profile = {
 export async function profileOf(agentId: string, viewer: User): Promise<Profile | null> {
   const id = normalizeAgentId(agentId);
   if (!id) return null;
-  const rows = await q<{
-    id: number; codename: string; agent_id: string; email: string; created_at: string; verified: boolean;
+  const rows = await q<AgentRow & {
+    email: string; created_at: string; verified: boolean;
     done: number; followers: number; viewer_follows: boolean;
   }>(
-    `select u.id, u.codename, u.agent_id, u.email, u.created_at, (u.email_verified_at is not null) as verified,
+    `select u.id, u.codename, u.agent_id, u.email, u.created_at, (u.email_verified_at is not null) as verified, ${STANDING_SQL},
             (select count(*)::int from completions c where c.user_id = u.id) as done,
             (select count(*)::int from follows f where f.followee_id = u.id) as followers,
             exists (select 1 from follows f where f.followee_id = u.id and f.follower_id = $2) as viewer_follows
@@ -124,7 +119,7 @@ export async function profileOf(agentId: string, viewer: User): Promise<Profile 
     codename: r.codename,
     agentId: r.agent_id,
     enlisted: r.created_at,
-    rank: rankFor(await pointsOf(r.id)),
+    rank: rankFor(r),
     done: r.done,
     followers: r.followers,
     // Same rule as the Admin page: a listed address counts once it's confirmed (when email is set up).

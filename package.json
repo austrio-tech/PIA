@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "check:ranks": "node scripts/check-ranks.mjs",
     "check:py": "node scripts/check-py.mjs",
     "check:lessons": "node scripts/check-lessons.mjs",
     "check:handler": "node scripts/check-handler.mjs ../lessons ../_instructor/generators"

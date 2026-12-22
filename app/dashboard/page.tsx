@@ -2,10 +2,11 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
 import {
-  boardPoints,
+  boardStanding,
   isNewMission,
   missionBoard,
   pad2,
+  keptRanks,
   rankFor,
   tierProgress,
   unseenMissions,
@@ -46,10 +47,11 @@ export default async function Dashboard({
   const user = await requireUser();
   const notice = await searchParams;
   const askToConfirm = emailConfigured() && !user.emailVerified;
-  const [board, followers, seen] = await Promise.all([
+  const [board, followers, seen, kept] = await Promise.all([
     missionBoard(user.id, user.isAdmin),
     followerCount(user.id),
     q<{ missions_seen_at: string | Date }>("select missions_seen_at from users where id = $1", [user.id]),
+    keptRanks([user.id]),
     // At most one write an hour per agent, not one per page view.
     q(
       `update users set last_seen_at = now()
@@ -57,8 +59,8 @@ export default async function Dashboard({
       [user.id],
     ),
   ]);
-  const points = boardPoints(board);
-  const rank = rankFor(points);
+  const rank = rankFor(boardStanding(board, kept.get(user.id) ?? []));
+  const points = rank.points;
   // New since the last visit (the banner; seeing it here means no email about them), and the NEW tags, which stay
   // on a mission for two weeks or until it's downloaded.
   const fresh = unseenMissions(board, seen[0]?.missions_seen_at ?? null);
@@ -141,9 +143,25 @@ export default async function Dashboard({
           </div>
           <div className="count">
             <b className="pts">{points} pts</b>
-            {rank.next ? ` / ${rank.next.pointsToGo} more to ${rank.next.name}` : " / top rank"}
+            {!rank.next
+              ? " / top rank"
+              : rank.next.missions.length
+                ? ` / next: ${rank.next.name}`
+                : ` / ${rank.next.pointsToGo} more to ${rank.next.name}`}
             {` / ${doneAll} mission${doneAll === 1 ? "" : "s"} done`}
           </div>
+          {rank.next && rank.next.missions.length > 0 && (
+            <ul className="needs" aria-label={`What ${rank.next.name} needs`}>
+              <li className={rank.next.pointsToGo ? "" : "met"}>
+                {rank.next.pointsToGo ? `${rank.next.pointsToGo} more points` : `${rank.next.at} points reached`}
+              </li>
+              {rank.next.missions.map((m) => (
+                <li key={m.tier}>
+                  {m.total ? `Every ${m.tier} mission: ${m.done} of ${m.total}` : `Every ${m.tier} mission (none live yet)`}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 

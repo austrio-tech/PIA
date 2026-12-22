@@ -1,7 +1,7 @@
 import { requireAdmin } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
-import { pad2, rankFor, sequentialUnlock } from "@/lib/progress.ts";
-import { TIERS, pointsSql, tierOf } from "@/lib/difficulty.ts";
+import { STANDING_SQL, pad2, rankFor, sequentialUnlock, type Standing } from "@/lib/progress.ts";
+import { TIERS, tierOf } from "@/lib/difficulty.ts";
 import { emailStats, mailRoom } from "@/lib/accountEmail.ts";
 import { MAX_PER_RUN, lastAnnouncement, planAnnouncement } from "@/lib/announce.ts";
 import { setDifficulty, setPublished, setSequential } from "@/app/actions/admin.ts";
@@ -42,14 +42,13 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
     // One page of agents at a time, so the page stays fast with any number of students.
     q<{
       id: number; codename: string; email: string; agent_id: string; created_at: string;
-      last_seen_at: string | null; done: number; points: number; followers: number; last_mission: number | null;
+      last_seen_at: string | null; done: number; followers: number; last_mission: number | null;
       verified: boolean;
-    }>(
+    } & Standing>(
       `select u.id, u.codename, u.email, u.agent_id, u.created_at, u.last_seen_at,
               (u.email_verified_at is not null) as verified,
               (select count(*)::int from completions c where c.user_id = u.id) as done,
-              (select coalesce(sum(${pointsSql("l")}), 0)::int
-                 from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id) as points,
+              ${STANDING_SQL},
               (select count(*)::int from follows f where f.followee_id = u.id) as followers,
               (select max(l.number) from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id) as last_mission
          from users u
@@ -370,7 +369,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                       </span>
                     </td>
                     <td>
-                      {rankFor(a.points).name} / {a.points} pts
+                      {rankFor(a).name} / {a.points} pts
                       <span className="sub">
                         {a.done} of {published} missions / {plural(a.followers, "follower")}
                         {a.last_mission !== null && ` / furthest: ${pad2(a.last_mission)}`}

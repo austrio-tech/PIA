@@ -1,7 +1,7 @@
 // Mission board, unlocking, points and ranks.
 
 import { getSetting, q } from "./db.ts";
-import { TIERS, pointsFor, tierOf, type TierKey } from "./difficulty.ts";
+import { TIERS, pointsFor, pointsSql, tierOf, type TierKey } from "./difficulty.ts";
 
 export type MissionStatus = "complete" | "active" | "ready" | "locked";
 
@@ -21,38 +21,92 @@ export type Mission = {
   lockedBy: number | null; // mission number to finish first (in the same level)
 };
 
-// Ranks by points. A Beginner mission is worth 10, so these are the old mission counts x 10: nobody's rank changed
-// when ranks moved from missions to points.
-export const RANKS = [
+// Ranks go by points, sized for 30 missions in each level: 300 + 450 + 750 + 1200 + 1800 + 3000 = 7500 points. The
+// top two also need every published mission of a level (`clear`), so points alone never reach them. A rank needs
+// everything the ranks before it need. The first four are as they were when ranks were counted in missions (x 10).
+export const RANKS: { min: number; name: string; clear?: TierKey }[] = [
   { min: 0, name: "Recruit" },
   { min: 10, name: "Cadet" },
   { min: 30, name: "Field Agent" },
   { min: 60, name: "Special Agent" },
-  { min: 100, name: "Senior Agent" },
-  { min: 150, name: "Section Chief" },
-  { min: 220, name: "Spymaster" },
+  { min: 300, name: "Senior Agent" },
+  { min: 750, name: "Section Chief" },
+  { min: 1500, name: "Station Chief" },
+  { min: 2700, name: "Spymaster" },
+  { min: 4500, name: "Ghost", clear: "veteran" },
+  { min: 7500, name: "Legend", clear: "hacker" },
 ];
+
+/** What a rank is worked out from. */
+export type Standing = {
+  points: number;
+  cleared: Partial<Record<TierKey, [done: number, total: number]>>; // published missions in each level
+  kept: string[]; // ranks this agent was promoted to before (rank_ups): a promotion is never taken back
+};
 
 export type Rank = {
   name: string;
   level: number; // 1-based clearance level
   points: number;
-  next: { name: string; at: number; pointsToGo: number } | null;
+  next: {
+    name: string;
+    at: number;
+    pointsToGo: number;
+    missions: { tier: string; done: number; total: number }[]; // levels to clear first (finished ones left out)
+  } | null;
   pct: number; // how far through this rank, towards the next one (100 at the top rank)
 };
 
-export function rankFor(points: number): Rank {
+export function rankFor({ points, cleared, kept }: Standing): Rank {
+  const levelDone = (tier: TierKey) => cleared[tier] ?? [0, 0];
+  const isClear = (tier: TierKey) => levelDone(tier)[1] > 0 && levelDone(tier)[0] >= levelDone(tier)[1];
   let i = 0;
-  for (let k = 0; k < RANKS.length; k++) if (points >= RANKS[k].min) i = k;
+  while (i + 1 < RANKS.length) {
+    const r = RANKS[i + 1];
+    if (points < r.min || (r.clear && !isClear(r.clear))) break;
+    i++;
+  }
+  i = Math.max(i, ...kept.map((name) => RANKS.findIndex((r) => r.name === name)));
+
   const next = RANKS[i + 1] ?? null;
-  const pct = next ? Math.round(((points - RANKS[i].min) / (next.min - RANKS[i].min)) * 100) : 100;
+  const missions = next
+    ? RANKS.slice(0, i + 2)
+        .flatMap((r) => (r.clear && !isClear(r.clear) ? [r.clear] : []))
+        .map((key) => ({ tier: tierOf(key).name, done: levelDone(key)[0], total: levelDone(key)[1] }))
+    : [];
+  // The bar follows whichever part of the next rank is furthest behind.
+  const parts = next
+    ? [(points - RANKS[i].min) / (next.min - RANKS[i].min), ...missions.map((m) => (m.total ? m.done / m.total : 0))]
+    : [1];
   return {
     name: RANKS[i].name,
     level: i + 1,
     points,
-    next: next ? { name: next.name, at: next.min, pointsToGo: next.min - points } : null,
-    pct: Math.max(0, Math.min(100, pct)),
+    next: next ? { name: next.name, at: next.min, pointsToGo: Math.max(0, next.min - points), missions } : null,
+    pct: Math.max(0, Math.min(100, Math.floor(Math.min(...parts) * 100))),
   };
+}
+
+/** SQL columns `points`, `cleared` and `kept` (a Standing) for the users row aliased `u`. */
+export const STANDING_SQL = `
+  (select coalesce(sum(${pointsSql("l")}), 0)::int
+     from completions c join lessons l on l.id = c.lesson_id where c.user_id = u.id) as points,
+  (select coalesce(json_object_agg(t.difficulty, json_build_array(t.done, t.total)), '{}'::json)
+     from (select l.difficulty, count(*)::int as total, count(c.lesson_id)::int as done
+             from lessons l left join completions c on c.lesson_id = l.id and c.user_id = u.id
+            where l.published group by l.difficulty) t) as cleared,
+  (select coalesce(json_agg(distinct r.rank), '[]'::json) from rank_ups r where r.user_id = u.id) as kept`;
+
+/** The ranks these agents were promoted to. */
+export async function keptRanks(userIds: number[]): Promise<Map<number, string[]>> {
+  const out = new Map<number, string[]>(userIds.map((id) => [id, []]));
+  if (!userIds.length) return out;
+  const rows = await q<{ user_id: number; rank: string }>(
+    "select distinct user_id, rank from rank_ups where user_id = any($1::int[])",
+    [userIds],
+  );
+  for (const r of rows) out.get(r.user_id)?.push(r.rank);
+  return out;
 }
 
 export async function sequentialUnlock(): Promise<boolean> {
@@ -146,13 +200,12 @@ export function isNewMission(m: Mission, joinedAt: string | Date, now = Date.now
 export const boardPoints = (board: Mission[]) =>
   board.reduce((n, m) => n + (m.status === "complete" ? m.points : 0), 0);
 
-/** Points for any agent (profiles, the admin list), from their completions and the lessons' current levels. */
-export async function pointsOf(userId: number): Promise<number> {
-  const rows = await q<{ difficulty: string }>(
-    `select l.difficulty from completions c join lessons l on l.id = c.lesson_id where c.user_id = $1`,
-    [userId],
+/** An agent's standing from their board (the dashboard's own data). */
+export function boardStanding(board: Mission[], kept: string[]): Standing {
+  const cleared = Object.fromEntries(
+    tierProgress(board).map((t) => [t.key, [t.done, t.total] as [number, number]]),
   );
-  return rows.reduce((n, r) => n + pointsFor(r.difficulty), 0);
+  return { points: boardPoints(board), cleared, kept };
 }
 
 export type TierProgress = { key: TierKey; name: string; points: number; total: number; done: number };

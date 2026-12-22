@@ -39,8 +39,11 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   Hard (40), Veteran (60) or Hacker (100) (`lib/difficulty.ts`). Set it with the dropdown on the Admin page,
   or with a `Difficulty: Easy` line in the briefing at the top of main.py (an upload without one keeps the
   level you chose). The dashboard has a tab per level, and an agent can start at any level.
-- **Ranks** go by points: Recruit, Cadet (10), Field Agent (30), Special Agent (60), Senior Agent (100),
-  Section Chief (150), Spymaster (220). By default, missions unlock in order **within each level**: the first
+- **Ranks** go by points: Recruit, Cadet (10), Field Agent (30), Special Agent (60), Senior Agent (300),
+  Section Chief (750), Station Chief (1500), Spymaster (2700). The top two also need every published mission of a
+  level: Ghost (4500 + all Veteran) and Legend (7500 + all Hacker, and all Veteran). The ladder is sized for 30
+  missions per level. A promotion is kept (`rank_ups`), so new missions never demote anyone. Run
+  `npm run check:ranks` after changing `RANKS` in `lib/progress.ts`. By default, missions unlock in order **within each level**: the first
   mission of every level is open, and the next opens once the one before it (in that level) is logged.
   You can turn that off on the Admin page.
 - **Agents and follows** (`/agents`): there's no list of agents. Search finds one agent by their exact codename

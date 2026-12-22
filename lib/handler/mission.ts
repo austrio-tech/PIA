@@ -12,6 +12,7 @@ export type Part = {
   title: string; // "type detective" (lowercase, for matching)
   text: string; // the part's source in main.py
   blanks: string[]; // variables the student fills in here (written as  name = ...)
+  functions: string[]; // functions the student writes here (body is just ...): "decode", or "Machine.step" for a method
 };
 
 export type MissionDoc = {
@@ -19,6 +20,8 @@ export type MissionDoc = {
   body: string; // main.py without the "no need to edit below this line" tail
   parts: Part[];
   blanks: string[];
+  functions: string[];
+  updates: string[]; // variables changed by a whole missing statement (a line with only "...", like  depth += 40)
 };
 
 const RULE = /^#\s*-{5,}\s*$/;
@@ -49,6 +52,76 @@ export function blankNames(source: string): string[] {
   return names;
 }
 
+/** Variables updated by a missing statement: a lone "..." whose result the next line saves (log_dive = depth). */
+export function updatedNames(source: string): string[] {
+  const names: string[] = [];
+  for (const m of source.replace(/\r\n/g, "\n").matchAll(/^\.\.\.[ \t]*\n+[A-Za-z_]\w*\s*=\s*([A-Za-z_]\w*)\s*(?:#.*)?$/gm))
+    if (!names.includes(m[1])) names.push(m[1]);
+  return names;
+}
+
+/** The `def` at line i: its indent, name, the first line after the signature, and any code after the colon. */
+export function readDef(lines: string[], i: number) {
+  const m = lines[i].match(/^(\s*)(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/);
+  if (!m) return null;
+  let depth = 0;
+  for (let j = i; j < lines.length && j - i < 12; j++) {
+    for (let k = j === i ? m[0].length - 1 : 0; k < lines[j].length; k++) {
+      const c = lines[j][k];
+      if (c === "#") break;
+      if ("([{".includes(c)) depth++;
+      else if (")]}".includes(c)) depth--;
+      else if (c === ":" && depth === 0)
+        return { indent: m[1].length, name: m[2], sigEnd: j, colon: k, rest: lines[j].slice(k + 1).replace(/#.*$/, "").trim() };
+    }
+  }
+  return null;
+}
+
+/** The line after a def's (or class's) indented body. */
+export function blockEnd(lines: string[], from: number, indent: number): number {
+  let end = from;
+  for (let j = from; j < lines.length; j++) {
+    if (!lines[j].trim()) continue;
+    if (lines[j].length - lines[j].trimStart().length <= indent) break;
+    end = j + 1;
+  }
+  return end;
+}
+
+/** The code of a body: without its docstring, comments and blank lines. */
+export function bodyCode(body: string): string {
+  return body
+    .replace(/^\s*[rR]?("""[\s\S]*?"""|'''[\s\S]*?''')/, "")
+    .split("\n")
+    .map((l) => l.replace(/^\s*#.*$/, "").trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Functions and methods left for the student: the body is only a docstring and "...". */
+export function blankFunctions(source: string): string[] {
+  return findBlankFunctions(source).map((f) => f.name);
+}
+
+/** The same with each one's line number: a class can span several parts, so its methods are found in the whole file. */
+function findBlankFunctions(source: string): { name: string; line: number }[] {
+  const lines = source.replace(/\r\n/g, "\n").split("\n");
+  const names: { name: string; line: number }[] = [];
+  let cls: { name: string; indent: number } | null = null;
+  lines.forEach((line, i) => {
+    const c = line.match(/^(\s*)class\s+([A-Za-z_]\w*)/);
+    if (c) cls = { name: c[2], indent: c[1].length };
+    else if (cls && /^\s*[^\s#]/.test(line) && line.length - line.trimStart().length <= cls.indent) cls = null;
+    const d = readDef(lines, i);
+    if (!d) return;
+    const code = d.rest || bodyCode(lines.slice(d.sigEnd + 1, blockEnd(lines, d.sigEnd + 1, d.indent)).join("\n"));
+    const name = cls ? `${cls.name}.${d.name}` : d.name;
+    if (/^\.\.\.(\s*#.*)?$/.test(code) && !names.some((n) => n.name === name)) names.push({ name, line: i });
+  });
+  return names;
+}
+
 /** Split main.py into its briefing and its parts (locks, stations, steps...). */
 export function parseMission(mainPy: string): MissionDoc {
   let lines = mainPy.replace(/\r\n/g, "\n").split("\n");
@@ -73,6 +146,7 @@ export function parseMission(mainPy: string): MissionDoc {
     }
   }
 
+  const functions = findBlankFunctions(lines.join("\n"));
   const parts: Part[] = [];
   starts.forEach((start, n) => {
     const end = n + 1 < starts.length ? starts[n + 1] : lines.length;
@@ -103,13 +177,16 @@ export function parseMission(mainPy: string): MissionDoc {
       label = p ? `${titleCase(name)}: ${titleCase(title)}` : titleCase(name);
       if (!aliases.includes(key)) aliases.push(key);
     }
-    parts.push({ key, label, aliases, title: title.toLowerCase(), text, blanks: blankNames(text) });
+    parts.push({ key, label, aliases, title: title.toLowerCase(), text, blanks: blankNames(text), functions: functions.filter((f) => f.line >= start && f.line < end).map((f) => f.name) });
   });
 
   const briefing = lines.slice(0, starts[0] ?? lines.length).join("\n").trim();
   const body = lines.join("\n").trimEnd();
-  return { briefing, body, parts, blanks: blankNames(body) };
+  return { briefing, body, parts, blanks: blankNames(body), functions: functions.map((f) => f.name), updates: updatedNames(body) };
 }
+
+/** The names a question or a test may use for a part's blanks: variables, functions, methods and their class. */
+const namesIn = (p: Part) => [...p.blanks, ...p.functions.flatMap((f) => f.split("."))].filter((n) => !n.startsWith("__"));
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9_]+/g, " ").trim();
 
@@ -133,7 +210,10 @@ export function detectParts(question: string, doc: MissionDoc): Part[] {
     add(byAlias(m[2] + (ORDINALS.indexOf(m[1]) + 1)));
   for (const m of text.matchAll(/\btest_([a-z]+)(\d+)/g)) add(byAlias(m[1] + Number(m[2])));
   for (const p of doc.parts) {
-    if (p.blanks.some((b) => new RegExp(`\\b${b}\\b`).test(question))) add(p);
+    // A function named like an everyday word ("run", "step") only counts when it's written as code.
+    const named = (b: string) =>
+      new RegExp(/[_A-Z0-9]/.test(b) || p.blanks.includes(b) ? `\\b${b}\\b` : `\\b${b}\\(|\`${b}\``).test(question);
+    if (namesIn(p).some(named)) add(p);
   }
   const words = ` ${norm(question)} `;
   for (const p of doc.parts) {
@@ -180,7 +260,7 @@ export function testsFor(testPy: string, parts: Part[], maxChars = 9000): string
     if (/right answers are kept out of sight/.test(chunk)) continue;
     const hit = parts.some(
       (p) =>
-        p.blanks.some((b) => new RegExp(`\\b${b}\\b`).test(chunk)) ||
+        namesIn(p).some((b) => new RegExp(`\\b${b}\\b`).test(chunk)) ||
         p.aliases.some((a) => new RegExp(`\\btest_${a}_`).test(chunk)) ||
         new RegExp(`^#\\s*(?:THE\\s+)?${p.label.split(":")[0].replace(/\s+/g, "\\s+")}\\s*:`, "im").test(chunk),
     );
