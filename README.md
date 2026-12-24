@@ -96,9 +96,11 @@ moving to the next group when one is busy; and a memory of the last 3 questions 
 
 ## The game (Play it)
 
-Missions with a level (`lib/game/levels.ts`; so far only mission 01) get a **Play it** button on the dashboard, next to the
+Missions with a level (`lib/game/levels.ts`; so far missions 01 and 02) get a **Play it** button on the dashboard, next to the
 download. It opens `/play/<slug>`: a first-person stealth game. The agent sneaks to each terminal, fixes that lock's part of
 the real `main.py`, and the door opens. The last console runs `main.py` on the big screen and logs the mission. No shooting.
+Mission 01 is a vault building. Mission 02 is a launch complex around a silo (`o` on the map): each station that says GO adds its part
+to a 3D rocket with the student's own rocket name on it (`lib/game/rocket.ts`), and after the finale it lifts off.
 
 - Same access rules, values and tests as the download, and the same debrief code. Opening it counts as a download.
 - Python runs **in the browser** (Pyodide, about 9 MB from the jsdelivr CDN the first time). Endless loops are stopped after 10 seconds.
@@ -107,6 +109,8 @@ the real `main.py`, and the door opens. The last console runs `main.py` on the b
 - It needs a keyboard and a bigger screen; phones get a message instead.
 - Doorways are safe spots. When you change guards or cameras, keep every room crossable within about 12 seconds of arriving.
 - Run `npm run check:game` after changing a level (rooms reachable, terminals match the lesson's locks).
+- A new level needs an entry in `levels.ts` and one in `play.levels` of both `lib/i18n` files. Its `main.py` needs `LOCK n` or `STATION n`
+  headers (another word: add it in `mainFile.ts` and `Terminal.tsx`); a `STEP 0` belongs to terminal 1.
 
 ## Email (Google Apps Script)
 
@@ -243,7 +247,7 @@ lib/package.ts        builds the download zip
 lib/progress.ts       mission board, unlocking within levels, points, ranks
 app/guide/[slug]      the field guide page
 app/play/[slug]       the game's page (components/game/: the screen, the terminal, the code editor)
-lib/game/             the game: levels.ts (maps), world.ts (walls, sight, routes), engine.ts (3D, guards), people.ts,
+lib/game/             the game: levels.ts (maps), world.ts (walls, sight, routes), engine.ts (3D, guards), people.ts, rocket.ts,
                       python.ts (talks to the Python worker), term.ts (the big screen), mainFile.ts (cuts main.py into locks)
 public/game/          the Python side: the worker and kit.py (runs the tests and main.py)
 lib/handler/          the Handler: mission.ts (what it may see, focus), prompt.ts (its rules),

@@ -24,9 +24,9 @@ function grain(g: CanvasRenderingContext2D, w: number, h: number, n: number, a: 
   }
 }
 
-export function wall() {
+export function wall(base = "#5d6873", panel = "#38424d", stripe = "#c08a2a") {
   const [c, g] = canvas(512, 768);
-  g.fillStyle = "#5d6873";
+  g.fillStyle = base;
   g.fillRect(0, 0, 512, 768);
   for (let i = 0; i < 26; i++) {
     const [x, y, r] = [Math.random() * 512, Math.random() * 768, 60 + Math.random() * 130];
@@ -36,9 +36,9 @@ export function wall() {
     g.fillStyle = s;
     g.fillRect(0, 0, 512, 768);
   }
-  g.fillStyle = "#38424d"; // the lower panel
+  g.fillStyle = panel; // the lower panel
   g.fillRect(0, 470, 512, 298);
-  g.fillStyle = "#c08a2a";
+  g.fillStyle = stripe;
   g.fillRect(0, 462, 512, 9);
   grain(g, 512, 768, 9000, 0.05);
   g.strokeStyle = "rgba(0,0,0,0.45)";

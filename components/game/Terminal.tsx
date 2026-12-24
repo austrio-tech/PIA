@@ -15,10 +15,15 @@ const CodeEditor = dynamic(() => import("./CodeEditor.tsx"), { ssr: false });
 export type GuidePart = { lock: number; title: string; body: string };
 type Tab = "hints" | "tools" | "guide";
 
-const lockOf = (test: string) => Number(test.match(/^test_lock(\d+)_/)?.[1] ?? 0);
+/** Which terminal a test belongs to. A step 0 is done at the first one. */
+const lockOf = (test: string) => {
+  const n = test.match(/^test_(?:lock|station|step)(\d+)_/)?.[1];
+  return n === undefined ? 0 : Math.max(1, Number(n));
+};
 const CRASH = "test_00";
 
-export function Terminal({ lock, main, blank, solved, starting, guide, guideLang, check, onMain, onSolved, onRunFinal, onClose }: {
+export function Terminal({ slug, lock, main, blank, solved, starting, guide, guideLang, check, onMain, onSolved, onRunFinal, onClose }: {
+  slug: string;
   lock: number; // 0: the main console
   main: string;
   blank: string; // main.py as it was issued
@@ -34,6 +39,7 @@ export function Terminal({ lock, main, blank, solved, starting, guide, guideLang
 }) {
   const { t } = useI18n();
   const p = t.play;
+  const words = p.levels[slug as keyof typeof p.levels];
   const box = useRef<HTMLDivElement>(null);
   // What the editor holds: this lock's piece of the file with everything before and after it kept aside, or the whole file.
   // Cut once, when it opens: whatever the student does to this piece, even to its header, the rest can't be touched.
@@ -100,13 +106,13 @@ export function Terminal({ lock, main, blank, solved, starting, guide, guideLang
   const crash = result?.tests.find((x) => x.name.startsWith(CRASH) && x.outcome !== "passed");
   const mine = (result?.tests ?? []).filter((x) => (lock ? lockOf(x.name) === lock : lockOf(x.name) > 0));
   const bad = mine.filter((x) => x.outcome !== "passed");
-  const title = lock ? `${p.lock(lock)}: ${issued?.title ?? ""}` : p.console;
+  const title = lock ? `${words.lock(lock)}: ${issued?.title ?? ""}` : words.console;
 
   return (
     <div className="game-term" role="dialog" aria-modal="true" aria-label={title} ref={box}>
       <header>
         <div>
-          <b>{lock ? p.lock(lock) : p.console}</b>
+          <b>{lock ? words.lock(lock) : words.console}</b>
           {issued && <span dir="ltr" lang="en">{issued.title}</span>}
         </div>
         <button type="button" className="btn btn-small" onClick={onClose}>{p.close}</button>
@@ -132,7 +138,7 @@ export function Terminal({ lock, main, blank, solved, starting, guide, guideLang
               </button>
               {lock > 0 && (
                 <button type="button" className="linklike" onClick={() => show(main, !view.all)}>
-                  <Rich text={view.all ? p.onlyLock(lock) : p.wholeFile} />
+                  <Rich text={view.all ? words.onlyLock(lock) : p.wholeFile} />
                 </button>
               )}
             </span>
@@ -150,7 +156,7 @@ export function Terminal({ lock, main, blank, solved, starting, guide, guideLang
               <>
                 <p className="muted small">{p.guideWarn}</p>
                 {help.map((g) => (
-                  <details key={g.lock} className="guide-part">
+                  <details key={g.title} className="guide-part">
                     <summary><span className="guide-part-title" dir={dirOf(guideLang)}>{g.title}</span> <span className="guide-part-hint">{p.guideShow}</span></summary>
                     <div className="guide-part-body" lang={guideLang} dir={dirOf(guideLang)}><Markdown text={g.body} dir={dirOf(guideLang)} /></div>
                   </details>
@@ -161,13 +167,13 @@ export function Terminal({ lock, main, blank, solved, starting, guide, guideLang
               <>
                 {open && lock > 0 && (
                   <div className="game-open">
-                    <p><b>{p.opened[lock - 1]}</b></p>
+                    <p><b>{words.opened[lock - 1]}</b></p>
                     <button type="button" className="btn btn-primary" onClick={onClose} autoFocus>{p.goOn}</button>
                   </div>
                 )}
                 {busy && starting && <p className="muted" role="status">{p.booting}</p>}
                 {problem && <p className="notice error">{p.pythonError}</p>}
-                {!result && !problem && !open && <p className="muted"><Rich text={lock ? p.firstHint : p.final} /></p>}
+                {!result && !problem && !open && <p className="muted"><Rich text={lock ? p.firstHint : words.final} /></p>}
                 {result?.stopped && <p className="notice error">{p.stopped}</p>}
                 {crash && (
                   <>
@@ -180,7 +186,7 @@ export function Terminal({ lock, main, blank, solved, starting, guide, guideLang
                     {bad.length === 0 ? (
                       <p className="game-pass">{p.passed(mine.length)}</p>
                     ) : (
-                      <p className="game-fail">{lock ? p.failed(bad.length) : p.finalFix}</p>
+                      <p className="game-fail">{lock ? p.failed(bad.length) : words.finalFix}</p>
                     )}
                     {bad.slice(0, 5).map((x) => (
                       <div key={x.name}>

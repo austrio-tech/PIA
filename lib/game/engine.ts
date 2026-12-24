@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { CELL, type Dir, type Level, type Spot } from "./levels.ts";
 import { cellOf, CRATE_HEIGHT, mid, standAt, STEP, World } from "./world.ts";
 import { makeGuard, type Person } from "./people.ts";
+import { FLIGHT, Rocket } from "./rocket.ts";
 import { Sound } from "./sound.ts";
 import * as paint from "./textures.ts";
 
@@ -60,6 +61,8 @@ export class Game {
   private torches: THREE.SpotLight[] = [];
   private wires: { set(k: number): void; k: number } | null = null;
   private screen!: { mesh: THREE.Mesh; canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; mat: THREE.MeshBasicMaterial };
+  private rocket: Rocket | null = null;
+  private flight: { t: number; done: () => void } | null = null;
   private show = 0; // 0 walking, 1 watching the big screen
   private watching = false;
   private watchFrom = new THREE.Vector3();
@@ -110,7 +113,7 @@ export class Game {
     const { map } = this.level;
     const std = (o: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ roughness: 0.85, ...o });
     const mats = {
-      wall: std({ map: paint.wall() }),
+      wall: std({ map: paint.wall(this.level.look?.wall, this.level.look?.panel, this.level.look?.stripe) }),
       floor: std({ map: paint.floor(), roughness: 0.55, metalness: 0.15 }),
       ceiling: std({ map: paint.ceiling(), roughness: 1 }),
       crate: std({ map: paint.crate() }),
@@ -120,6 +123,15 @@ export class Game {
     };
     const [w, h] = [map[0].length * CELL, map.length * CELL];
     for (const [mat, y, rot] of [[mats.floor, 0, -1], [mats.ceiling, WALL, 1]] as const) {
+      if (this.level.rocket) {
+        const flat = new THREE.Matrix4().makeRotationX((rot * Math.PI) / 2);
+        const tiles = map.flatMap((row, z) => [...row].flatMap((c, x) => (c === "o" ? [] : [flat.clone().setPosition(mid(x), y, mid(z))])));
+        const m = new THREE.InstancedMesh(new THREE.PlaneGeometry(CELL, CELL), mat, tiles.length);
+        tiles.forEach((t, i) => m.setMatrixAt(i, t));
+        m.receiveShadow = true;
+        this.scene.add(m);
+        continue;
+      }
       const m = this.put(new THREE.PlaneGeometry(w, h), mat, w / 2, y, h / 2);
       m.rotation.x = (rot * Math.PI) / 2;
       m.receiveShadow = true;
@@ -155,6 +167,8 @@ export class Game {
     many(new THREE.PlaneGeometry(CELL, WALL), mats.wall, faces, false);
     many(new THREE.BoxGeometry(CELL * 0.86, CRATE_HEIGHT, CELL * 0.86), mats.crate, crates, true);
 
+    if (this.level.rocket) this.silo(mats);
+
     // Lamps: a glowing panel each. The nearest few get a real light (see light()).
     const panel = new THREE.BoxGeometry(1.5, 0.06, 0.34);
     this.level.lamps.forEach((l, id) => {
@@ -163,7 +177,7 @@ export class Game {
       this.put(panel, new THREE.MeshBasicMaterial({ color }), mid(l.x), WALL - 0.11, mid(l.z));
       this.lamps.push({ p: new THREE.Vector3(mid(l.x), WALL - 0.35, mid(l.z)), color, id });
     });
-    for (let i = 0; i < (this.low ? 3 : 6); i++) {
+    for (let i = 0; i < (this.low ? 3 : this.level.rocket ? 4 : 6); i++) {
       const l = new THREE.PointLight(0xffffff, 0, 13, 1.7);
       this.pool.push(l);
       this.scene.add(l);
@@ -184,6 +198,54 @@ export class Game {
     if (this.level.wires) this.cables(this.level.wires, mats.dark);
     this.level.guards.forEach((g, i) => this.guard(g, i));
     this.level.cameras.forEach((c) => this.watcher(c, mats.dark));
+  }
+
+  /** The open shaft in the middle: glass and a rail around it, walls below and above, stars on top, the rocket inside. */
+  private silo(mats: Record<string, THREE.MeshStandardMaterial>) {
+    const { map } = this.level;
+    const [low, high] = [-6, 13];
+    const cells = map.flatMap((row, z) => [...row].flatMap((c, x) => (c === "o" ? [{ x, z }] : [])));
+    const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ee, transparent: true, opacity: 0.1, roughness: 0.1, metalness: 0.4, side: THREE.DoubleSide, depthWrite: false });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x59626b, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide });
+    const edge = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.4 });
+    const rail = edge(0xd9622b);
+    const sides: THREE.Matrix4[] = [];
+    for (const { x, z } of cells)
+      for (const d of Object.keys(STEP) as Dir[]) {
+        const [dx, dz] = STEP[d];
+        if (map[z + dz]?.[x + dx] === "o") continue;
+        sides.push(new THREE.Matrix4().makeRotationY(Math.atan2(dx, dz)).setPosition(mid(x) + (dx * CELL) / 2, 0, mid(z) + (dz * CELL) / 2));
+      }
+    // The same few pieces along every side: one drawing call per piece, not per side.
+    const all = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number) => {
+      g.translate(x, y, z);
+      const mesh = new THREE.InstancedMesh(g, m, sides.length);
+      sides.forEach((a, k) => mesh.setMatrixAt(k, a));
+      this.scene.add(mesh);
+    };
+    all(new THREE.PlaneGeometry(CELL, WALL), glass, 0, WALL / 2, 0);
+    all(new THREE.PlaneGeometry(CELL, -low), steel, 0, low / 2, 0);
+    all(new THREE.PlaneGeometry(CELL, high - WALL), steel, 0, (high + WALL) / 2, 0);
+    all(new THREE.BoxGeometry(CELL, 0.08, 0.1), rail, 0, 1, 0.02);
+    all(new THREE.BoxGeometry(CELL, 0.14, 0.16), mats.dark, 0, 0.07, 0);
+    all(new THREE.BoxGeometry(CELL, 0.14, 0.16), mats.dark, 0, WALL - 0.07, 0);
+    all(new THREE.BoxGeometry(0.07, WALL, 0.1), mats.dark, CELL / 2, WALL / 2, 0);
+    all(new THREE.BoxGeometry(CELL, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }), 0, WALL + 1.6, -0.04);
+    const [cx, cz] = [cells.reduce((n, c) => n + mid(c.x), 0) / cells.length, cells.reduce((n, c) => n + mid(c.z), 0) / cells.length];
+    const floor = this.put(new THREE.PlaneGeometry(CELL * 8, CELL * 8), steel, cx, low, cz);
+    floor.rotation.x = -Math.PI / 2;
+    const stars: number[] = [];
+    for (let i = 0; i < 260; i++) stars.push(cx + (Math.random() - 0.5) * 70, 45 + Math.random() * 12, cz + (Math.random() - 0.5) * 70);
+    const sky = new THREE.BufferGeometry();
+    sky.setAttribute("position", new THREE.Float32BufferAttribute(stars, 3));
+    this.scene.add(new THREE.Points(sky, new THREE.PointsMaterial({ color: 0xdfe9ff, size: 0.28, fog: false })));
+    for (const [x, y, z] of [[-3.5, 4, 3]]) {
+      const l = new THREE.PointLight(0xffe2bd, 120, 24, 1.5);
+      l.position.set(cx + x, y, cz + z);
+      this.scene.add(l);
+    }
+    const parts = Object.entries(this.level.rocket!).filter(([n]) => Number(n) <= this.solved).map(([, p]) => p);
+    this.rocket = new Rocket(cx, -5.4, cz, this.scene, parts);
   }
 
   private door(n: number, kind: string, mats: Record<string, THREE.MeshStandardMaterial>) {
@@ -245,6 +307,20 @@ export class Game {
         slab.children.filter((c) => c.name === "wheel").forEach((c) => (c.rotation.z = Math.min(1, k * 2.5) * Math.PI * 2));
         slab.position.x = Math.max(0, (k - 0.4) / 0.6) * (CELL - 0.16);
       };
+    } else if (kind === "blast") {
+      const w = (CELL - 0.28) / 2;
+      const halves = [-1, 1].map((s) => {
+        const half = new THREE.Group();
+        g.add(half);
+        this.put(new THREE.BoxGeometry(w, 2.55, 0.34), mats.metal, (s * w) / 2, 1.275, 0, half).castShadow = true;
+        for (const y of [0.7, 1.3, 1.9]) this.put(new THREE.BoxGeometry(w * 0.8, 0.12, 0.42), mats.dark, (s * w) / 2, y, 0, half);
+        return half;
+      });
+      // Each half slides into the wall beside it, and is gone once it is in there.
+      move = (k) => halves.forEach((h, i) => {
+        h.position.x = (i ? 1 : -1) * k * w;
+        h.visible = k < 0.99;
+      });
     } else {
       const slab = this.put(new THREE.BoxGeometry(CELL - 0.28, 2.55, 0.16), mats.metal, 0, 1.275, 0, g);
       slab.castShadow = true;
@@ -287,9 +363,9 @@ export class Game {
     this.put(new THREE.BoxGeometry(1.06, 0.64, 0.06), mats.dark, 0, 0, 0, monitor);
     box(0.62, 0.025, 0.2, 0, 0.968, 0.3); // keyboard
     for (let r = 0; r < 3; r++) box(0.56, 0.012, 0.035, 0, 0.985, 0.24 + r * 0.055, mats.pillar);
-    const name = t.lock ? `LOCK ${t.lock}` : "MAIN CONSOLE";
+    const name = t.lock ? `${this.level.signs.lock} ${t.lock}` : this.level.signs.console;
     const face = (done: boolean) =>
-      paint.sign([{ text: name, color: done ? "#3ddc8f" : "#f2b33d", size: 74 }, { text: done ? "OPEN" : "python main.py", color: done ? "#3ddc8f" : "#9fb0c2", size: 38 }], 512, 300);
+      paint.sign([{ text: name, color: done ? "#3ddc8f" : "#f2b33d", size: 74 }, { text: done ? this.level.signs.done : "python main.py", color: done ? "#3ddc8f" : "#9fb0c2", size: 38 }], 512, 300);
     const mat = new THREE.MeshBasicMaterial({ map: face(false) });
     this.put(new THREE.PlaneGeometry(0.98, 0.56), mat, 0, 0, 0.032, monitor);
     const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: paint.glow(), color: 0xf2b33d, transparent: true, opacity: 0.28, depthWrite: false, blending: THREE.AdditiveBlending }));
@@ -371,7 +447,7 @@ export class Game {
   private guard(g: Level["guards"][number], i: number) {
     const loop: Spot[] = [];
     g.path.forEach((p, k) => loop.push(...(this.world.route(p, g.path[(k + 1) % g.path.length]) ?? [])));
-    const who = makeGuard(i);
+    const who = makeGuard(i, this.level.look?.uniforms);
     this.scene.add(who.root);
     const s: GuardState = {
       who, fan: this.fan(9, 0.55), path: g.path, loop, step: 0, x: 0, z: 0, speed: g.speed ?? 1.25, phase: i, amount: 0, mode: "round", wait: 0,
@@ -497,6 +573,7 @@ export class Game {
     else this.sound.door();
     this.doors.get(lock)!.open = true;
     this.desks.get(lock)?.set(true);
+    if (this.rocket) this.rocket.add(this.level.rocket![lock]);
     for (const g of this.guards)
       if (g.leavesAfter === lock) {
         g.mode = "leave";
@@ -532,6 +609,26 @@ export class Game {
     this.wake();
   }
 
+  nameRocket(text: string) {
+    this.rocket?.name(text);
+    this.wake();
+  }
+
+  /** Lift-off, watched from inside the silo. Ends when the rocket is out of sight, or at once where there is none. */
+  launch(): Promise<void> {
+    if (!this.rocket || this.flight) return Promise.resolve();
+    this.sound.launch();
+    return new Promise((done) => {
+      this.flight = { t: 0, done };
+      this.wake();
+    });
+  }
+
+  skipLaunch() {
+    if (this.flight) this.flight.t = FLIGHT;
+    this.wake();
+  }
+
   /** Draw on the big screen. */
   onScreen(draw: (ctx: CanvasRenderingContext2D) => void) {
     draw(this.screen.canvas.getContext("2d")!);
@@ -559,6 +656,7 @@ export class Game {
 
   dispose() {
     this.running = false;
+    this.flight?.done();
     cancelAnimationFrame(this.raf);
     this.cleanups.forEach((f) => f());
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -597,6 +695,7 @@ export class Game {
       if (this.slow > 90 && !this.low) this.goLow();
     }
     const busy = this.animate(dt);
+    this.cull();
     this.light();
     this.renderer.render(this.scene, this.camera);
     if (this.running || busy) this.raf = requestAnimationFrame(this.frame);
@@ -803,7 +902,7 @@ export class Game {
 
   /** Doors, cables and the camera move to the big screen. Returns true while something still moves. */
   private animate(dt: number): boolean {
-    let busy = false;
+    let busy = this.rocket?.step(dt, this.clock) ?? false;
     for (const [n, d] of this.doors) {
       const laser = this.level.doors[n] === "laser";
       if (d.open && d.k < 1) {
@@ -837,7 +936,27 @@ export class Game {
       this.camera.position.lerpVectors(this.watchFrom, mesh.position.clone().addScaledVector(dir, away), e);
       this.camera.quaternion.slerpQuaternions(this.watchFromQ, mesh.quaternion, e);
     }
+    if (this.flight && this.rocket) {
+      const f = this.flight;
+      f.t += dt;
+      if (f.t >= FLIGHT) {
+        this.rocket.gone();
+        this.flight = null; // the camera goes back to the big screen, which it has never really left
+        f.done();
+      } else {
+        this.rocket.fly(f.t);
+        const r = this.rocket.root.position;
+        this.camera.position.set(r.x - 5, -3.4, r.z + 3.4);
+        this.camera.lookAt(r.x, Math.min(r.y + 3 + Math.min(3, f.t), 40), r.z);
+      }
+      return true;
+    }
     return busy;
+  }
+
+  /** With a silo to draw as well, guards on the far side of the building are left out: each is some 45 pieces. */
+  private cull() {
+    if (this.level.rocket) for (const g of this.guards) g.who.root.visible = !g.gone && Math.hypot(g.x - this.x, g.z - this.z) < 26;
   }
 
   /** A few real lights, moved to the lamps and torches closest to the agent. */

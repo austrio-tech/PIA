@@ -1,7 +1,8 @@
 // Which missions can be played as a game, and the building each one takes place in. This file is public:
 // it holds rooms and guards, never anything about a mission's answers.
 //
-// Map: # wall, p pillar, c crate (hides a crouching agent), 1-9 the door that opens with that lock, . floor.
+// Map: # wall, p pillar, c crate (hides a crouching agent), 1-9 the door that opens with that lock, . floor,
+// o the open silo with the rocket: behind glass, so nobody walks there, and guards can't see across it.
 // One square is CELL metres. npm run check:game walks every level to make sure it can be finished.
 
 export const CELL = 2;
@@ -11,9 +12,14 @@ export type Dir = "n" | "s" | "e" | "w";
 export type Terminal = Spot & { lock: number; face: Dir }; // face: the side the agent stands on
 export type Guard = { path: Spot[]; speed?: number; leavesAfter?: number; leavesTo?: Spot };
 export type Camera = Spot & { yaw: number; sweep: number; offAfter?: number };
-export type DoorKind = "slide" | "laser" | "vault";
+export type DoorKind = "slide" | "laser" | "vault" | "blast";
+/** The parts of the rocket in the silo, and what each station that says GO adds to it. */
+export type RocketPart = "fuel" | "antenna" | "cabin" | "stages" | "clock" | "nose" | "fins";
 export type Level = {
   slug: string;
+  signs: { lock: string; done: string; console: string }; // on the terminals
+  look?: { wall: string; panel: string; stripe: string; uniforms: number[] };
+  rocket?: Record<number, RocketPart>; // lock -> part; needs a silo (o) on the map
   map: string[];
   start: Spot & { yaw: number };
   checkpoints: (Spot & { yaw: number })[]; // [n]: where to come back to once n locks are open
@@ -32,6 +38,7 @@ const N = 0, W = Math.PI / 2, S = Math.PI, E = -Math.PI / 2;
 
 const VAULT: Level = {
   slug: "01_variables_and_data_types",
+  signs: { lock: "LOCK", done: "OPEN", console: "MAIN CONSOLE" },
   map: [
     "############################",
     "#.................#........#",
@@ -105,7 +112,81 @@ const VAULT: Level = {
   wires: { x: 13, z: 13, face: "n", lock: 5 },
 };
 
-const LEVELS: Record<string, Level> = { [VAULT.slug]: VAULT };
+// Eight rooms in a ring around the silo. The agent goes round it once, and the rocket grows in the middle.
+const LAUNCH: Level = {
+  slug: "02_numeric_types",
+  signs: { lock: "STATION", done: "GO", console: "LAUNCH CONSOLE" },
+  look: { wall: "#7b7f80", panel: "#4a4f55", stripe: "#d9622b", uniforms: [0x8a4a22, 0x44505c, 0x6b6f3a] },
+  rocket: { 1: "fuel", 2: "antenna", 3: "cabin", 4: "stages", 5: "clock", 6: "nose", 7: "fins" },
+  map: [
+    "############################",
+    "#........#........#........#",
+    "#..cc....#...cc...#.c...c..#",
+    "#........#........5........#",
+    "#.c..c...6.c....c.#..cc....#",
+    "#........#........#......c.#",
+    "#....c...#........#........#",
+    "##7########......#####4#####",
+    "#........##......##........#",
+    "#..........oooooo....c.....#",
+    "#..........oooooo..c....c..#",
+    "#..........oooooo....c.....#",
+    "#......c...oooooo......c...#",
+    "#........##......##........#",
+    "###########......#######3###",
+    "#........#........#........#",
+    "#...c....1........#...cc...#",
+    "#........#..cc....#........#",
+    "#.cc..c..#......c.#.c....c.#",
+    "#........#........2..c.....#",
+    "#........#..c.....#........#",
+    "############################",
+  ],
+  start: { x: 2, z: 16, yaw: E },
+  checkpoints: [
+    { x: 2, z: 16, yaw: E },
+    { x: 10, z: 16, yaw: E },
+    { x: 19, z: 19, yaw: E },
+    { x: 24, z: 13, yaw: N },
+    { x: 22, z: 6, yaw: N },
+    { x: 17, z: 3, yaw: W },
+    { x: 8, z: 4, yaw: W },
+    { x: 2, z: 8, yaw: S },
+  ],
+  terminals: [
+    { lock: 1, x: 5, z: 20, face: "n" },
+    { lock: 2, x: 14, z: 13, face: "s" }, // 2, 4 and 6 stand at the glass, with the rocket behind them
+    { lock: 3, x: 20, z: 15, face: "s" },
+    { lock: 4, x: 17, z: 11, face: "e" },
+    { lock: 5, x: 26, z: 2, face: "w" },
+    { lock: 6, x: 13, z: 8, face: "n" },
+    { lock: 7, x: 1, z: 1, face: "s" },
+  ],
+  final: { lock: 0, x: 3, z: 10, face: "e" },
+  screen: { x: 1, z: 10, face: "e", width: 7.2, height: 3.1 },
+  doors: { 1: "slide", 2: "blast", 3: "slide", 4: "blast", 5: "laser", 6: "slide", 7: "blast" },
+  guards: [
+    { path: [{ x: 11, z: 19 }, { x: 11, z: 15 }, { x: 16, z: 15 }, { x: 16, z: 19 }] },
+    { path: [{ x: 21, z: 20 }, { x: 25, z: 20 }, { x: 25, z: 17 }, { x: 21, z: 17 }], leavesAfter: 3, leavesTo: { x: 26, z: 15 } },
+    { path: [{ x: 20, z: 12 }, { x: 25, z: 12 }, { x: 25, z: 8 }, { x: 20, z: 8 }] },
+    { path: [{ x: 25, z: 1 }, { x: 25, z: 3 }, { x: 21, z: 3 }, { x: 21, z: 1 }] },
+    { path: [{ x: 16, z: 6 }, { x: 16, z: 1 }, { x: 11, z: 1 }, { x: 11, z: 6 }] },
+    { path: [{ x: 3, z: 5 }, { x: 7, z: 5 }, { x: 7, z: 1 }, { x: 3, z: 1 }], speed: 1.1 },
+  ],
+  cameras: [{ x: 10, z: 1, yaw: S + 0.75, sweep: 0.5, offAfter: 6 }], // the alarms go quiet with station 6
+  lamps: [
+    { x: 3, z: 17 }, { x: 7, z: 18 },
+    { x: 12, z: 18 }, { x: 15, z: 16 },
+    { x: 21, z: 17 }, { x: 25, z: 18 },
+    { x: 24, z: 9 }, { x: 21, z: 12 },
+    { x: 21, z: 4, color: 0xffbf94 }, { x: 25, z: 3, color: 0xffbf94 },
+    { x: 15, z: 3 }, { x: 12, z: 5 },
+    { x: 6, z: 2 }, { x: 3, z: 5 },
+    { x: 3, z: 9, color: 0xa8d8ff }, { x: 7, z: 12, color: 0xa8d8ff },
+  ],
+};
+
+const LEVELS: Record<string, Level> = { [VAULT.slug]: VAULT, [LAUNCH.slug]: LAUNCH };
 
 export const levelFor = (slug: string): Level | null => (Object.hasOwn(LEVELS, slug) ? LEVELS[slug] : null);
 export const allLevels = () => Object.values(LEVELS);

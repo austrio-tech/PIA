@@ -58,7 +58,9 @@ export default async function PlayPage({ params }: { params: Promise<{ slug: str
   const files = Object.fromEntries(Object.entries(folder).filter(([f]) => /^[\w.-]+\.py$/.test(f)).map(([f, b]) => [f, text(b)]));
   const arabic = lang === "ar" ? lesson.files["guide.ar.md"] : undefined;
   const raw = arabic ?? lesson.files["guide.md"];
-  const guide = (raw ? splitGuide(text(raw)).sections : []).map((s, i) => ({ lock: i + 1, title: s.title, body: s.body }));
+  const sections = raw ? splitGuide(text(raw)).sections : [];
+  const step0 = sections.length - levelFor(slug)!.terminals.length; // a step 0 comes first, and belongs to terminal 1
+  const guide = sections.map((s, i) => ({ lock: Math.max(1, i + 1 - step0), title: s.title, body: s.body }));
 
   return (
     <PlayMission

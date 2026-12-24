@@ -4,6 +4,7 @@
 //   npm run check:game
 
 import { allLevels, CELL } from "../lib/game/levels.ts";
+import { partsOf } from "../lib/game/mainFile.ts";
 import { mid, standAt, World } from "../lib/game/world.ts";
 
 let passes = 0;
@@ -42,7 +43,20 @@ for (const level of allLevels()) {
       check(Math.hypot(a.x - b.x, a.z - b.z) > 1.5 * CELL || !world.sees(a, b), `${name}: guard ${i + 1} doesn't start next to checkpoint ${opened}`);
     });
   }
-  for (const c of [...level.cameras, ...level.lamps]) check(!"#p".includes(new World(level).at(c.x, c.z)), `${name}: camera or lamp at ${c.x},${c.z} isn't in a wall`);
+  for (const c of [...level.cameras, ...level.lamps]) check(!"#po".includes(new World(level).at(c.x, c.z)), `${name}: camera or lamp at ${c.x},${c.z} isn't in a wall`);
+}
+for (const level of allLevels()) {
+  const silo = level.map.join("").includes("o");
+  check(silo === !!level.rocket, `${level.slug}: a silo and a rocket go together`);
+  if (level.rocket) check(level.terminals.every((t) => level.rocket[t.lock]), `${level.slug}: every station adds a part to the rocket`);
+}
+// main.py is cut at its own headers. The parts together must be the whole file, whatever they are called.
+for (const word of ["LOCK", "STATION"]) {
+  const line = `# ${"-".repeat(69)}\n`;
+  const file = `# ${"=".repeat(69)}\n#   TOOLKIT\n${word === "STATION" ? `${line}# STEP 0: NAME\n${line}n = ...\n` : ""}${line}# ${word} 1: ONE\n${line}a = ...\n${line}# ${word} 2: TWO\n${line}b = ...\n# ${"=".repeat(69)}\n#   MISSION CONTROL\n`;
+  const parts = partsOf(file);
+  check(parts.map((p) => p.lock).join() === "1,2" && parts[0].end === parts[1].start, `${word}: cut into parts 1 and 2`);
+  check(file.slice(parts[0].start, parts[0].end).includes("a = ...") && file.slice(0, parts[0].start).search(/n = /) === -1, `${word}: a step 0 belongs to part 1`);
 }
 console.log(`${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);

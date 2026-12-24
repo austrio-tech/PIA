@@ -7,10 +7,10 @@ const UNIFORM = [0x33476a, 0x41514a, 0x514158];
 
 export type Person = { root: THREE.Group; head: THREE.Group; torch: THREE.Object3D; walk(phase: number, amount: number): void };
 
-export function makeGuard(i: number): Person {
+export function makeGuard(i: number, uniforms = UNIFORM): Person {
   const mat = (color: number, roughness = 0.8, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const skin = mat(SKIN[i % SKIN.length], 0.6);
-  const cloth = mat(UNIFORM[i % UNIFORM.length], 0.9);
+  const cloth = mat(uniforms[i % uniforms.length], 0.9);
   const dark = mat(0x14181e, 0.6);
   const vest = mat(0x181f29, 0.75);
   const brass = mat(0xd8a640, 0.35, 0.8);

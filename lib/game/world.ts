@@ -30,7 +30,7 @@ export class World {
   /** Nobody can walk here. */
   solid(x: number, z: number): boolean {
     const c = this.at(x, z);
-    return c === "#" || c === "p" || c === "c" || this.closedDoor(x, z) > 0 || this.desks.has(`${x},${z}`);
+    return c === "#" || c === "p" || c === "c" || c === "o" || this.closedDoor(x, z) > 0 || this.desks.has(`${x},${z}`);
   }
 
   /** Doorways, and the square just inside each one, are dark: a safe place to stand and watch the guards. */
@@ -46,7 +46,7 @@ export class World {
       const x = cellOf(a.x + (b.x - a.x) * k);
       const z = cellOf(a.z + (b.z - a.z) * k);
       const c = this.at(x, z);
-      if (c === "#" || c === "p") return false;
+      if (c === "#" || c === "p" || c === "o") return false;
       const door = this.closedDoor(x, z);
       if (door && this.level.doors[door] !== "laser") return false;
       if (c === "c" && a.y + (b.y - a.y) * k < CRATE_HEIGHT) return false;

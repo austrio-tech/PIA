@@ -60,6 +60,7 @@ export class Sound {
     const f = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
     s.buffer = this.noise;
+    s.loop = secs > 1;
     f.type = "lowpass";
     f.frequency.value = freq;
     g.gain.setValueAtTime(vol, t);
@@ -72,6 +73,7 @@ export class Sound {
   door() { this.hiss(900, 0.9, 0.35); this.tone(70, 130, 0.8, 0.25, "sawtooth"); }
   vault() { this.hiss(400, 2.2, 0.5); this.tone(40, 70, 2.2, 0.4, "sawtooth"); this.tone(900, 700, 0.12, 0.2, "square"); }
   laser() { this.tone(1400, 90, 0.7, 0.2, "sawtooth"); }
+  launch() { this.hiss(700, 7.5, 0.9); this.hiss(160, 7.5, 1); this.tone(45, 32, 7, 0.4, "sawtooth"); }
   good() { [523, 659, 784].forEach((f, i) => this.tone(f, f, 0.22, 0.2, "triangle", i * 0.09)); }
   bad() { this.tone(200, 140, 0.25, 0.18, "square"); }
   use() { this.tone(660, 990, 0.09, 0.12, "triangle"); }

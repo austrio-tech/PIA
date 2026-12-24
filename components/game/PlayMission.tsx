@@ -45,6 +45,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
 }) {
   const { t } = useI18n();
   const p = t.play;
+  const words = p.levels[slug as keyof typeof p.levels];
   const level = levelFor(slug)!;
   const total = level.terminals.length;
   const blank = files["main.py"];
@@ -152,6 +153,12 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The rocket wears the name the student gives it. The same rule as the mission: 1 to 9 plain characters.
+  const rocketName = opened ? (main.match(/^rocket_name\s*=\s*(["'])([ -~]{1,40}?)\1/m)?.[2].trim() ?? "") : "";
+  useEffect(() => {
+    if (loaded) game.current?.nameRocket(rocketName.slice(0, 9));
+  }, [loaded, rocketName]);
+
   const go = useCallback(() => {
     setPhase("play");
     game.current?.play();
@@ -231,6 +238,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     if (!game.current) return; // left the page
     term.write("\n".repeat(5)); // room for the bar at the bottom
     draw();
+    await g.launch(); // only where there is a rocket
+    if (!game.current) return;
     setPhase("done");
     if (log?.ok) return;
     const fd = new FormData();
@@ -268,13 +277,13 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
 
   return (
     <div className="game">
-      <canvas ref={canvas} aria-label={p.canvasLabel} />
+      <canvas ref={canvas} aria-label={words.canvasLabel} />
 
       {phase === "play" && (
         <div className="game-hud">
           <div className="game-goal">
-            <small>{p.locks(opened, total)}</small>
-            <b>{p.goals[opened]}</b>
+            <small>{words.locks(opened, total)}</small>
+            <b>{words.goals[opened]}</b>
             <span className="game-way">
               <span ref={arrow} className="game-arrow" aria-hidden>▲</span>
               {metres !== null && p.metres(metres)}
@@ -300,7 +309,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
               <p className="notice error">{broken ? p[broken] : p.noKeyboard}</p>
             ) : (
               <>
-                {phase === "paused" ? <p className="muted">{p.paused}</p> : p.brief.map((x) => <p key={x}><Rich text={x} /></p>)}
+                {phase === "paused" ? <p className="muted">{p.paused}</p> : words.brief.map((x) => <p key={x}><Rich text={x} /></p>)}
                 <div className="game-cols">
                   <ul>{p.rules.map((x) => <li key={x}><Rich text={x} /></li>)}</ul>
                   <dl aria-label={p.keysTitle}>
@@ -314,7 +323,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
             <div className="actions">
               {!broken && !touch && (
                 <button type="button" className="btn btn-primary" onClick={go} disabled={!loaded} autoFocus>
-                  {phase === "paused" || opened > 0 ? p.resume : p.start}
+                  {phase === "paused" || opened > 0 ? p.resume : words.start}
                 </button>
               )}
               {!broken && !touch && <button type="button" className="btn" onClick={toggleSound}>{sound ? p.soundOn : p.soundOff}</button>}
@@ -342,7 +351,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
         <div className="game-menu caught">
           <div className="game-card small-card" role="alertdialog" aria-label={p.caughtTitle}>
             <h1>{p.caughtTitle}</h1>
-            <p>{p.caughtText}</p>
+            <p>{words.caughtText}</p>
             <button type="button" className="btn btn-primary" autoFocus onClick={() => { game.current?.toCheckpoint(); go(); }}>{p.caughtGo}</button>
           </div>
         </div>
@@ -351,6 +360,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       {phase === "terminal" && (
         <Terminal
           key={lock}
+          slug={slug}
           lock={lock}
           main={main}
           blank={blank}
@@ -367,7 +377,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       )}
 
       {phase === "finale" && (
-        <button type="button" className="btn btn-small game-skip" onClick={() => python.current?.skip()}>{p.skip}</button>
+        <button type="button" className="btn btn-small game-skip" onClick={() => { python.current?.skip(); game.current?.skipLaunch(); }}>{p.skip}</button>
       )}
 
       {phase === "done" && (
