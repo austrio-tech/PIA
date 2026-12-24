@@ -8,29 +8,29 @@ import { followList, profileOf, type ListedAgent } from "@/lib/follows.ts";
 import { badgesFor } from "@/lib/badges.ts";
 import { followAgent, unfollowAgent } from "@/app/actions/follows.ts";
 import { AgentBadge } from "@/components/AgentBadge.tsx";
+import { badgeText, fmtDate, rankName, type Messages } from "@/lib/i18n/index.ts";
+import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
 
-export const metadata = { title: "Agent profile | PIA Agent Portal" };
+export const generateMetadata = () => pageTitle("profile");
 
-const fmtDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-
-function Names({ title, agents }: { title: string; agents: ListedAgent[] }) {
+function Names({ title, agents, t }: { title: string; agents: ListedAgent[]; t: Messages }) {
   return (
     <div className="panel">
       <h3 style={{ marginBottom: 12 }}>
         {title} <span className="muted small">({agents.length})</span>
       </h3>
       {agents.length === 0 ? (
-        <p className="muted small" style={{ margin: 0 }}>Nobody yet.</p>
+        <p className="muted small" style={{ margin: 0 }}>{t.agents.nobody}</p>
       ) : (
         <ul className="agent-list">
           {agents.map((a) => (
             <li key={a.id} className="agent-row">
               <Link href={`/agents/${a.agentId}`} className="agent-link">
-                <b>{a.codename}</b>
-                <span className="mono muted small">{a.agentId}</span>
+                <b><bdi>{a.codename}</bdi></b>
+                <span className="mono muted small"><bdi>{a.agentId}</bdi></span>
               </Link>
-              <span className="chip amb">{a.rank}</span>
-              <span className="muted small">{a.points} pts</span>
+              <span className="chip amb">{rankName(t, a.rank)}</span>
+              <span className="muted small">{t.common.pts(a.points)}</span>
             </li>
           ))}
         </ul>
@@ -41,6 +41,7 @@ function Names({ title, agents }: { title: string; agents: ListedAgent[] }) {
 
 export default async function AgentProfile({ params }: { params: Promise<{ agentId: string }> }) {
   const viewer = await requireUser();
+  const { lang, t } = await getI18n();
   const profile = await profileOf(decodeURIComponent((await params).agentId), viewer);
   if (!profile) notFound();
   const own = profile.id === viewer.id;
@@ -54,61 +55,61 @@ export default async function AgentProfile({ params }: { params: Promise<{ agent
     <div className="wrap agents">
       <section className="dossier profile">
         <div>
-          <div className="eyebrow">Agent profile{own && " / you"}</div>
-          <h1>{profile.codename}</h1>
+          <div className="eyebrow">{t.agents.profile}{own && ` / ${t.agents.you}`}</div>
+          <h1><bdi>{profile.codename}</bdi></h1>
           <div className="idline">
-            <span>AGENT NO. <b>{profile.agentId}</b></span>
-            <span>ENLISTED <b>{fmtDate(profile.enlisted)}</b></span>
-            <span>FOLLOWERS <b>{profile.followers}</b></span>
+            <span>{t.common.agentNo} <b><bdi>{profile.agentId}</bdi></b></span>
+            <span>{t.common.enlisted} <b>{fmtDate(lang, profile.enlisted)}</b></span>
+            <span>{t.common.followers} <b>{profile.followers}</b></span>
           </div>
           {!own && (
             <form action={profile.viewerFollows ? unfollowAgent : followAgent} className="follow-form">
               <input type="hidden" name="agentId" value={profile.agentId} />
               <button className={`btn ${profile.viewerFollows ? "" : "btn-primary"}`}>
-                {profile.viewerFollows ? "Following: unfollow" : "Follow"}
+                {profile.viewerFollows ? t.agents.unfollow : t.agents.follow}
               </button>
               {!profile.viewerFollows && (
-                <span className="muted small">You&apos;ll get an email when {profile.codename} is promoted.</span>
+                <span className="muted small">{t.agents.followNote(profile.codename)}</span>
               )}
             </form>
           )}
         </div>
         <div className="rank">
-          <div className="level">Clearance level {rank.level}</div>
-          <div className="name">{rank.name}</div>
-          <div className="bar" aria-label={`${rank.points} points`}>
+          <div className="level">{t.common.clearance(rank.level)}</div>
+          <div className="name">{rankName(t, rank.name)}</div>
+          <div className="bar" aria-label={t.agents.points(rank.points)}>
             <span style={{ width: `${rank.pct}%` }} />
           </div>
           <div className="count">
-            <b className="pts">{rank.points} pts</b> / {profile.done} mission{profile.done === 1 ? "" : "s"} done
+            <b className="pts">{t.common.pts(rank.points)}</b> / {t.common.missionsDone(profile.done)}
           </div>
         </div>
       </section>
 
       {badges.length > 0 && (
         <section className="section">
-          <div className="section-head"><h2>Badges</h2></div>
+          <div className="section-head"><h2>{t.agents.badges}</h2></div>
           <div className="badge-row">
             {badges.map((b) => (
               <figure key={b.key} className="badge-fig">
                 <AgentBadge badge={b} codename={profile.codename} agentId={profile.agentId} id={`p-${b.key}-${profile.agentId}`} size={220} />
-                <figcaption>{b.name}</figcaption>
+                <figcaption>{badgeText(t, b).name}</figcaption>
               </figure>
             ))}
           </div>
-          {own && <p className="muted small">Download your badges on the <Link href="/account">Account</Link> page.</p>}
+          {own && <p className="muted small">{t.agents.badgesOwn} <Link href="/account">{t.agents.badgesLink}</Link></p>}
         </section>
       )}
 
       {followers && following && (
         <section className="section">
           <div className="section-head">
-            <h2>Followers and following</h2>
-            <span className="muted small">{own ? "Only you" : "Only this agent and you (admin)"} can see these.</span>
+            <h2>{t.agents.lists}</h2>
+            <span className="muted small">{own ? t.agents.seeOwn : t.agents.seeAdmin}</span>
           </div>
           <div className="agent-columns">
-            <Names title="Followers" agents={followers} />
-            <Names title="Following" agents={following} />
+            <Names title={t.agents.followers} agents={followers} t={t} />
+            <Names title={t.agents.following} agents={following} t={t} />
           </div>
         </section>
       )}

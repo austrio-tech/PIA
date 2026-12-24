@@ -4,10 +4,13 @@
 
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
 
+/** `kind` names the text the student sees (t.handler in lib/i18n). */
 export class HandlerError extends Error {
+  kind: "offDuty" | "keyRefused" | "busy";
   status: number;
-  constructor(message: string, status = 503) {
-    super(message);
+  constructor(kind: HandlerError["kind"], status = 503) {
+    super(kind);
+    this.kind = kind;
     this.status = status;
   }
 }
@@ -46,7 +49,7 @@ function tidy(text: string): string {
 
 export async function askModel(messages: ChatMessage[]): Promise<{ text: string; model: string }> {
   const key = process.env.OPENROUTER_API_KEY;
-  if (!key) throw new HandlerError("The handler is off duty: no AI key is set up yet.");
+  if (!key) throw new HandlerError("offDuty");
   const url = process.env.OPENROUTER_URL || "https://openrouter.ai/api/v1/chat/completions";
   const site = process.env.VERCEL_PROJECT_PRODUCTION_URL;
   const headers = {
@@ -85,7 +88,7 @@ export async function askModel(messages: ChatMessage[]): Promise<{ text: string;
     const detail = typeof body.error === "string" ? body.error : body.error?.message;
     if (res.status === 401 || res.status === 403) {
       console.error(`[handler] OpenRouter refused the key (${res.status}): ${detail ?? ""}`);
-      throw new HandlerError("The handler can't reach HQ right now (the AI key was refused). Tell your instructor.");
+      throw new HandlerError("keyRefused");
     }
     if (!res.ok || body.error) {
       console.warn(`[handler] ${group.join(", ")}: HTTP ${res.status} ${detail ?? ""}`);
@@ -95,8 +98,5 @@ export async function askModel(messages: ChatMessage[]): Promise<{ text: string;
     if (text) return { text, model: body.model ?? group[0] };
     console.warn(`[handler] ${group.join(", ")}: empty reply`);
   }
-  throw new HandlerError(
-    "The handler's line is busy (the free AI service is at its limit). Try again in a few minutes.",
-    429,
-  );
+  throw new HandlerError("busy", 429);
 }

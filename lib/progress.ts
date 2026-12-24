@@ -52,7 +52,7 @@ export type Rank = {
     name: string;
     at: number;
     pointsToGo: number;
-    missions: { tier: string; done: number; total: number }[]; // levels to clear first (finished ones left out)
+    missions: { key: TierKey; tier: string; done: number; total: number }[]; // levels to clear first (finished ones left out)
   } | null;
   pct: number; // how far through this rank, towards the next one (100 at the top rank)
 };
@@ -72,7 +72,7 @@ export function rankFor({ points, cleared, kept }: Standing): Rank {
   const missions = next
     ? RANKS.slice(0, i + 2)
         .flatMap((r) => (r.clear && !isClear(r.clear) ? [r.clear] : []))
-        .map((key) => ({ tier: tierOf(key).name, done: levelDone(key)[0], total: levelDone(key)[1] }))
+        .map((key) => ({ key, tier: tierOf(key).name, done: levelDone(key)[0], total: levelDone(key)[1] }))
     : [];
   // The bar follows whichever part of the next rank is furthest behind.
   const parts = next

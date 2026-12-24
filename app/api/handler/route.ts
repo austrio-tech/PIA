@@ -6,6 +6,8 @@ import { missionBoard, pad2 } from "@/lib/progress.ts";
 import { detectMission, detectParts, testsFor } from "@/lib/handler/mission.ts";
 import { buildSystemPrompt } from "@/lib/handler/prompt.ts";
 import { askModel, handlerConfigured, HandlerError, type ChatMessage } from "@/lib/handler/llm.ts";
+import { arabicToEnglish } from "@/lib/handler/arabic.ts";
+import { getI18n } from "@/lib/i18n/server.ts";
 import { redactBlanks } from "@/lib/handler/guard.ts";
 import {
   dailyLimit,
@@ -23,6 +25,8 @@ export const maxDuration = 120;
 const fail = (error: string, status: number) => Response.json({ error }, { status });
 
 export async function POST(req: Request) {
+  const { lang, t } = await getI18n();
+  const m = t.handler;
   // Only this site's own pages may call it.
   const origin = req.headers.get("origin");
   const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host");
@@ -37,7 +41,7 @@ export async function POST(req: Request) {
   }
   if (!req.headers.get("content-type")?.includes("application/json")) return fail("Bad request.", 415);
   const user = await getCurrentUser();
-  if (!user) return fail("Sign in first, agent.", 401);
+  if (!user) return fail(m.signInFirst, 401);
 
   let body: { slug?: unknown; part?: unknown; message?: unknown };
   try {
@@ -46,35 +50,36 @@ export async function POST(req: Request) {
     return fail("Bad request.", 400);
   }
   const message = typeof body.message === "string" ? body.message.trim() : "";
-  if (!message) return fail("Type a question first.", 400);
+  if (!message) return fail(m.typeFirst, 400);
   if (message.length > MAX_QUESTION_CHARS)
-    return fail(`That's too long for one message (${MAX_QUESTION_CHARS} characters max). Paste just the part that matters.`, 400);
+    return fail(m.tooLong(MAX_QUESTION_CHARS), 400);
 
   if (!handlerConfigured())
-    return fail(user.isAdmin ? "Set OPENROUTER_API_KEY to switch the handler on (see the README)." : "The handler is off duty right now.", 503);
-  if (!user.isAdmin && !(await handlerEnabled())) return fail("The handler is off duty right now.", 503);
+    return fail(user.isAdmin ? m.needsKey : m.offDuty, 503);
+  if (!user.isAdmin && !(await handlerEnabled())) return fail(m.offDuty, 503);
 
   const subject = String(user.id);
-  if ((await recentAttempts("handler", subject, 1)) >= 6) return fail("Easy, agent: one question at a time. Wait a minute and try again.", 429);
+  if ((await recentAttempts("handler", subject, 1)) >= 6) return fail(m.slowDown, 429);
   const used = await questionsToday(user.id);
   const limit = dailyLimit();
   if (!user.isAdmin && used >= limit)
-    return fail(`You've used today's ${limit} questions. The handler is back tomorrow; meanwhile, the test hints are your friend.`, 429);
+    return fail(m.dailyLimit(limit), 429);
   await recordAttempt("handler", subject);
 
   // Which mission: one named in the question, otherwise the one picked in the chat.
-  const board = (await missionBoard(user.id, user.isAdmin)).filter((m) => m.status !== "locked");
-  const picked = board.find((m) => m.slug === body.slug) ?? null;
-  const named = detectMission(message, board);
+  const board = (await missionBoard(user.id, user.isAdmin)).filter((b) => b.status !== "locked");
+  const picked = board.find((b) => b.slug === body.slug) ?? null;
+  const asked = arabicToEnglish(message); // unchanged unless it names a part or mission in Arabic
+  const named = detectMission(asked, board);
   const mission = named ?? picked;
-  if (!mission) return fail("Pick one of your missions first.", 400);
+  if (!mission) return fail(m.pickMission, 400);
 
   const sources = await lessonSources(mission.slug);
-  if (!sources) return fail("That mission has no briefing on file. Tell your instructor.", 404);
+  if (!sources) return fail(m.noBriefing, 404);
   const { doc, tests, guide } = sources;
 
   // Which part: one named in the question, otherwise the one picked in the chat.
-  let focus = detectParts(message, doc);
+  let focus = detectParts(asked, doc);
   if (!focus.length && mission === picked && typeof body.part === "string") {
     const p = doc.parts.find((x) => x.key === body.part);
     if (p) focus = [p];
@@ -82,11 +87,12 @@ export async function POST(req: Request) {
 
   const system = buildSystemPrompt({
     mission,
-    missionsSoFar: board.filter((m) => m.number <= mission.number),
+    missionsSoFar: board.filter((b) => b.number <= mission.number),
     doc,
     focus,
     tests: testsFor(tests, focus),
     guide: guideFor(guide, focus),
+    lang,
   });
   const history = await recentTurns(user.id, mission.id);
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...history, { role: "user", content: message }];
@@ -95,12 +101,12 @@ export async function POST(req: Request) {
   try {
     raw = (await askModel(messages)).text;
   } catch (e) {
-    if (e instanceof HandlerError) return fail(e.message, e.status);
+    if (e instanceof HandlerError) return fail(m[e.kind], e.status);
     console.error("[handler]", e);
-    return fail("The handler's line went dead. Try again in a minute.", 502);
+    return fail(m.lineDead, 502);
   }
 
-  const { text, redacted } = redactBlanks(raw, doc.blanks, message, doc.functions, doc.updates);
+  const { text, redacted } = redactBlanks(raw, doc.blanks, message, doc.functions, doc.updates, m.blankedNote);
   const focusLabel = focus.map((p) => p.label).join(" + ");
   const saved = await saveExchange({
     userId: user.id,

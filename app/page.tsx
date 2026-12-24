@@ -1,26 +1,27 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth.ts";
+import { getI18n } from "@/lib/i18n/server.ts";
 
 export default async function Home() {
   if (await getCurrentUser()) redirect("/dashboard");
+  const t = (await getI18n()).t.home;
 
   return (
     <div className="wrap">
       <section className="hero">
         <div>
-          <div className="eyebrow">Recruiting now / free</div>
-          <h1>Learn Python one classified mission at a time.</h1>
+          <div className="eyebrow">{t.eyebrow}</div>
+          <h1>{t.title}</h1>
           <p className="lead">
-            Every lesson is a mission: crack a vault, launch a rocket, defuse a bomb. You write the Python, the tests
-            tell you what's still locked, and the payoff is built from your own code.
+            {t.lead}
           </p>
           <div className="actions">
-            <Link className="btn btn-primary" href="/signup">Join the Agency</Link>
-            <Link className="btn" href="/login">I already have an account</Link>
+            <Link className="btn btn-primary" href="/signup">{t.join}</Link>
+            <Link className="btn" href="/login">{t.haveAccount}</Link>
           </div>
         </div>
-        <div className="terminal" aria-label="Example of a finished mission in the terminal">
+        <div className="terminal" dir="ltr" lang="en" aria-label={t.terminalLabel}>
           <div className="terminal-bar"><i /><i /><i /></div>
           <pre>
             <span className="t-dim">$ python -m pytest -v</span>{"\n"}
@@ -40,21 +41,13 @@ export default async function Home() {
       </section>
 
       <section className="steps">
-        <div className="step">
-          <div className="n">STEP 01</div>
-          <h3>Download a mission</h3>
-          <p>Each mission is a small folder of Python files, issued to you and stamped with your agent number.</p>
-        </div>
-        <div className="step">
-          <div className="n">STEP 02</div>
-          <h3>Crack it in Python</h3>
-          <p>Fill in the blanks in main.py. The tests give friendly hints until every lock opens.</p>
-        </div>
-        <div className="step">
-          <div className="n">STEP 03</div>
-          <h3>Report your debrief code</h3>
-          <p>When every test passes you get a code that only works for you. Enter it here to log the mission and rank up.</p>
-        </div>
+        {t.steps.map((step) => (
+          <div className="step" key={step.n}>
+            <div className="n">{step.n}</div>
+            <h3>{step.title}</h3>
+            <p>{step.text}</p>
+          </div>
+        ))}
       </section>
     </div>
   );

@@ -103,7 +103,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const published = lessons.filter((l) => l.published).length;
 
   return (
-    <div className="wrap">
+    <div className="wrap" lang="en" dir="ltr">
       <div style={{ marginTop: 36 }}>
         <div className="eyebrow">Instructor</div>
         <h1 style={{ fontSize: 36, marginTop: 8 }}>Mission control</h1>

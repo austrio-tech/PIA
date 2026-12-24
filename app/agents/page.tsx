@@ -4,26 +4,28 @@
 import Link from "next/link";
 import { requireUser } from "@/lib/auth.ts";
 import { findAgent, followList, type AgentCard, type ListedAgent } from "@/lib/follows.ts";
+import { fmtDate, rankName, type Lang, type Messages } from "@/lib/i18n/index.ts";
+import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
+import { Rich } from "@/components/Markdown.tsx";
 
-export const metadata = { title: "Agents | PIA Agent Portal" };
+export const generateMetadata = () => pageTitle("agents");
 
-const fmtDate = (d: string) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
-
-function AgentRow({ a, children }: { a: AgentCard; children?: React.ReactNode }) {
+function AgentRow({ a, t, children }: { a: AgentCard; t: Messages; children?: React.ReactNode }) {
   return (
     <li className="agent-row">
       <Link href={`/agents/${a.agentId}`} className="agent-link">
-        <b>{a.codename}</b>
-        <span className="mono muted small">{a.agentId}</span>
+        <b><bdi>{a.codename}</bdi></b>
+        <span className="mono muted small"><bdi>{a.agentId}</bdi></span>
       </Link>
-      <span className="chip amb">{a.rank}</span>
-      <span className="muted small">{a.points} pts</span>
+      <span className="chip amb">{rankName(t, a.rank)}</span>
+      <span className="muted small">{t.common.pts(a.points)}</span>
       {children}
     </li>
   );
 }
 
-function FollowList({ title, empty, agents }: { title: string; empty: string; agents: ListedAgent[] }) {
+function FollowList(props: { title: string; empty: string; agents: ListedAgent[]; lang: Lang; t: Messages }) {
+  const { title, empty, agents, lang, t } = props;
   return (
     <div className="panel">
       <h3 style={{ marginBottom: 12 }}>
@@ -34,9 +36,11 @@ function FollowList({ title, empty, agents }: { title: string; empty: string; ag
       ) : (
         <ul className="agent-list">
           {agents.map((a) => (
-            <AgentRow key={a.id} a={a}>
+            <AgentRow key={a.id} a={a} t={t}>
               <span className="muted small agent-when">
-                {a.lastPromotion ? `promoted to ${a.lastPromotion.rank} ${fmtDate(a.lastPromotion.at)}` : `since ${fmtDate(a.since)}`}
+                {a.lastPromotion
+                  ? t.agents.promotedTo(rankName(t, a.lastPromotion.rank), fmtDate(lang, a.lastPromotion.at))
+                  : t.agents.since(fmtDate(lang, a.since))}
               </span>
             </AgentRow>
           ))}
@@ -48,6 +52,7 @@ function FollowList({ title, empty, agents }: { title: string; empty: string; ag
 
 export default async function AgentsPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const user = await requireUser();
+  const { lang, t } = await getI18n();
   const query = ((await searchParams).q ?? "").trim().slice(0, 40);
   const [result, followers, following] = await Promise.all([
     query ? findAgent(user, query) : Promise.resolve(null),
@@ -58,43 +63,42 @@ export default async function AgentsPage({ searchParams }: { searchParams: Promi
   return (
     <div className="wrap agents">
       <div style={{ marginTop: 36 }}>
-        <div className="eyebrow">Agents</div>
-        <h1 style={{ fontSize: 36, marginTop: 8 }}>Find an agent</h1>
+        <div className="eyebrow">{t.agents.eyebrow}</div>
+        <h1 style={{ fontSize: 36, marginTop: 8 }}>{t.agents.title}</h1>
         <p className="muted" style={{ maxWidth: "40em" }}>
-          The Agency keeps its roster secret. Search by an agent&apos;s <b>exact</b> codename or agent ID (like
-          PIA-ABC23), then follow them: you&apos;ll get an email when they&apos;re promoted.
+          <Rich text={t.agents.lead} />
         </p>
       </div>
 
       <form className="agent-search" action="/agents" role="search">
-        <input name="q" type="search" defaultValue={query} placeholder="Exact codename or agent ID" aria-label="Codename or agent ID" />
-        <button className="btn btn-small btn-primary">Search</button>
+        <input name="q" type="search" defaultValue={query} placeholder={t.agents.placeholder} aria-label={t.agents.searchLabel} />
+        <button className="btn btn-small btn-primary">{t.agents.search}</button>
       </form>
 
       {result && (
         <div className="panel search-result" role="status">
           {result.throttled ? (
-            <p className="notice error" style={{ margin: 0 }}>Too many searches this hour. Try again later.</p>
+            <p className="notice error" style={{ margin: 0 }}>{t.agents.throttled}</p>
           ) : result.agent ? (
             <ul className="agent-list">
-              <AgentRow a={result.agent}>
-                <Link className="btn btn-small" href={`/agents/${result.agent.agentId}`}>Open profile</Link>
+              <AgentRow a={result.agent} t={t}>
+                <Link className="btn btn-small" href={`/agents/${result.agent.agentId}`}>{t.agents.open}</Link>
               </AgentRow>
             </ul>
           ) : (
             <p className="muted" style={{ margin: 0 }}>
-              No agent with that exact codename or agent ID. Check the spelling: it has to match in full.
+              {t.agents.notFound}
             </p>
           )}
         </div>
       )}
 
       <div className="agent-columns">
-        <FollowList title="Your followers" empty="Nobody follows you yet. Share your agent ID." agents={followers} />
-        <FollowList title="You follow" empty="You don't follow anyone yet. Search for an agent above." agents={following} />
+        <FollowList title={t.agents.yourFollowers} empty={t.agents.noFollowers} agents={followers} lang={lang} t={t} />
+        <FollowList title={t.agents.youFollow} empty={t.agents.noFollowing} agents={following} lang={lang} t={t} />
       </div>
       <p className="muted small">
-        Only you can see these lists. Other agents see how many followers you have, never who they are.
+        {t.agents.privacy}
       </p>
     </div>
   );

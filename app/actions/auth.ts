@@ -17,6 +17,8 @@ import {
   requireUser,
   verifyPassword,
 } from "@/lib/auth.ts";
+import type { Messages } from "@/lib/i18n/index.ts";
+import { getI18n } from "@/lib/i18n/server.ts";
 
 export type FormState = { error?: string; ok?: string; values?: Record<string, string> } | undefined;
 
@@ -27,9 +29,9 @@ function field(fd: FormData, name: string) {
   return String(fd.get(name) ?? "");
 }
 
-function checkPassword(password: string): string | null {
-  if (password.length < 8) return "Use a password of at least 8 characters.";
-  if (password.length > 200) return "That password is too long.";
+function checkPassword(password: string, m: Messages["authMsg"]): string | null {
+  if (password.length < 8) return m.passwordShort;
+  if (password.length > 200) return m.passwordLong;
   return null;
 }
 
@@ -38,11 +40,12 @@ export async function signup(_prev: FormState, fd: FormData): Promise<FormState>
   const codename = field(fd, "codename").trim().replace(/\s+/g, " ");
   const password = field(fd, "password");
   const values = { email, codename };
+  const m = (await getI18n()).t.authMsg;
 
-  if (!EMAIL_RE.test(email) || email.length > 200) return { error: "Enter a valid email address.", values };
+  if (!EMAIL_RE.test(email) || email.length > 200) return { error: m.badEmail, values };
   if (!CODENAME_RE.test(codename))
-    return { error: "Codename: 3-24 letters, digits, spaces, - or _ (start and end with a letter or digit).", values };
-  const bad = checkPassword(password);
+    return { error: m.badCodename, values };
+  const bad = checkPassword(password, m);
   if (bad) return { error: bad, values };
 
   const taken = await q<{ email: string }>(
@@ -51,8 +54,8 @@ export async function signup(_prev: FormState, fd: FormData): Promise<FormState>
   );
   if (taken.length) {
     return taken.some((t) => t.email === email)
-      ? { error: "An agent with that email already exists. Sign in instead.", values }
-      : { error: "That codename is taken. Pick another one.", values };
+      ? { error: m.emailTaken, values }
+      : { error: m.codenameTaken, values };
   }
 
   const hash = await hashPassword(password);
@@ -69,10 +72,10 @@ export async function signup(_prev: FormState, fd: FormData): Promise<FormState>
     } catch {
       // Either a rare agent ID clash (retry with a new one) or someone just took the email/codename.
       const again = await q("select 1 from users where email = $1 or lower(codename) = lower($2)", [email, codename]);
-      if (again.length) return { error: "That email or codename was just taken. Try another.", values };
+      if (again.length) return { error: m.justTaken, values };
     }
   }
-  if (userId === null) return { error: "Couldn't create the account. Please try again.", values };
+  if (userId === null) return { error: m.createFailed, values };
 
   if (emailConfigured()) {
     const newUser = { id: userId, email, codename, agentId };
@@ -91,10 +94,11 @@ export async function signup(_prev: FormState, fd: FormData): Promise<FormState>
 export async function login(_prev: FormState, fd: FormData): Promise<FormState> {
   const email = field(fd, "email").trim().toLowerCase();
   const password = field(fd, "password");
-  if (!email || !password) return { error: "Enter your email and password.", values: { email } };
+  const m = (await getI18n()).t.authMsg;
+  if (!email || !password) return { error: m.needBoth, values: { email } };
 
   if ((await recentAttempts("login", email, 15)) >= 8)
-    return { error: "Too many failed attempts. Wait 15 minutes and try again.", values: { email } };
+    return { error: m.tooManyLogins, values: { email } };
 
   const rows = await q<{ id: number; password_hash: string }>(
     "select id, password_hash from users where email = $1",
@@ -103,7 +107,7 @@ export async function login(_prev: FormState, fd: FormData): Promise<FormState> 
   const ok = rows[0] ? await verifyPassword(password, rows[0].password_hash) : (await hashPassword(password), false);
   if (!ok) {
     await recordAttempt("login", email);
-    return { error: "Wrong email or password.", values: { email } };
+    return { error: m.wrongLogin, values: { email } };
   }
 
   await createSession(rows[0].id);
@@ -119,20 +123,21 @@ export async function logout(): Promise<void> {
 
 export async function changePassword(_prev: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
+  const m = (await getI18n()).t.authMsg;
   const current = field(fd, "current");
   const next = field(fd, "next");
-  const bad = checkPassword(next);
+  const bad = checkPassword(next, m);
   if (bad) return { error: bad };
 
   const rows = await q<{ password_hash: string }>("select password_hash from users where id = $1", [user.id]);
   if (!rows[0] || !(await verifyPassword(current, rows[0].password_hash)))
-    return { error: "Your current password is not right." };
+    return { error: m.wrongCurrent };
 
   await q("update users set password_hash = $1 where id = $2", [await hashPassword(next), user.id]);
   // Sign out every other device, keep this one signed in.
   await q("delete from sessions where user_id = $1", [user.id]);
   await createSession(user.id);
-  return { ok: "Password changed. Other devices were signed out." };
+  return { ok: m.changed };
 }
 
 async function clientIp(): Promise<string> {
@@ -144,34 +149,36 @@ async function clientIp(): Promise<string> {
 export async function requestPasswordReset(_prev: FormState, fd: FormData): Promise<FormState> {
   const email = field(fd, "email").trim().toLowerCase();
   const values = { email };
-  if (!emailConfigured()) return { error: "Password reset by email isn't set up yet. Ask your instructor to reset it.", values };
-  if (!EMAIL_RE.test(email) || email.length > 200) return { error: "Enter a valid email address.", values };
+  const m = (await getI18n()).t.authMsg;
+  if (!emailConfigured()) return { error: m.resetOff, values };
+  if (!EMAIL_RE.test(email) || email.length > 200) return { error: m.badEmail, values };
 
   const ip = await clientIp();
-  if ((await recentAttempts("reset-ip", ip, 60)) >= 10) return { error: "Too many requests. Try again in an hour.", values };
+  if ((await recentAttempts("reset-ip", ip, 60)) >= 10) return { error: m.tooManyRequests, values };
   await recordAttempt("reset-ip", ip);
-  const sent = "If an agent with that email exists, a reset link is on its way. Check your inbox (and spam).";
+  const sent = m.resetSent;
   if ((await recentAttempts("reset-mail", email, 60)) >= 3) return { ok: sent, values };
   await recordAttempt("reset-mail", email);
 
   const rows = await q<{ id: number; codename: string }>("select id, codename from users where email = $1", [email]);
   if (rows[0]) {
     const res = await sendPasswordReset({ id: rows[0].id, email, codename: rows[0].codename });
-    if (!res.success) return { error: "The email couldn't be sent right now. Try again later, or ask your instructor.", values };
+    if (!res.success) return { error: m.resetSendFailed, values };
   }
   return { ok: sent, values };
 }
 
 /** The form behind a reset link: set a new password, sign out everywhere, sign in here. */
 export async function resetPasswordWithToken(_prev: FormState, fd: FormData): Promise<FormState> {
+  const m = (await getI18n()).t.authMsg;
   const token = field(fd, "token");
   const password = field(fd, "password");
-  if (password !== field(fd, "confirm")) return { error: "The two passwords don't match." };
-  const bad = checkPassword(password);
+  if (password !== field(fd, "confirm")) return { error: m.mismatch };
+  const bad = checkPassword(password, m);
   if (bad) return { error: bad };
 
   const owner = await takeToken(token, "reset");
-  if (!owner) return { error: "This link has expired or was already used. Ask for a new one." };
+  if (!owner) return { error: m.linkUsed };
 
   // The link reached their inbox, so the address is confirmed too.
   await q(
@@ -188,13 +195,14 @@ export async function resetPasswordWithToken(_prev: FormState, fd: FormData): Pr
 /** Send the "confirm your email" link again. */
 export async function resendVerification(_prev: FormState): Promise<FormState> {
   const user = await requireUser();
-  if (user.emailVerified) return { ok: "Your email is already confirmed." };
-  if (!emailConfigured()) return { error: "Email isn't set up on this site yet." };
+  const m = (await getI18n()).t.authMsg;
+  if (user.emailVerified) return { ok: m.alreadyConfirmed };
+  if (!emailConfigured()) return { error: m.emailOff };
   if ((await recentAttempts("verify-mail", String(user.id), 60)) >= 3)
-    return { error: "We've sent a few already. Check your spam folder, or try again in an hour." };
+    return { error: m.sentEnough };
   await recordAttempt("verify-mail", String(user.id));
   const res = await sendVerification(user);
   return res.success
-    ? { ok: `Sent to ${user.email}. The link works for 3 days.` }
-    : { error: "The email couldn't be sent right now. Try again later." };
+    ? { ok: m.sentTo(user.email) }
+    : { error: m.sendFailed };
 }

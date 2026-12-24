@@ -19,7 +19,7 @@ import { makeVariant, seedWords, type GeneratorInfo, type Variant } from "./sand
 export const PLACEHOLDER = /\{\{\$([A-Za-z_][A-Za-z0-9_]*)(!r)?\}\}/g;
 const SPECIAL = new Set(["_SALT", "_DATA", "SEALED"]);
 const RENDERED = /\.(py|txt)$/i;
-export const NOT_SHIPPED = new Set(["guide.md"]);
+export const NOT_SHIPPED = new Set(["guide.md", "guide.ar.md"]);
 
 const sha256hex = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
 
@@ -99,7 +99,7 @@ export function renderText(text: string, ctx: RenderContext, fileName: string): 
 }
 
 export type StudentLesson = {
-  files: Record<string, Uint8Array>; // what goes in the zip (guide.md left out)
+  files: Record<string, Uint8Array>; // what goes in the zip (the guides left out)
   answers: Record<string, PyValue>;
   version: number;
 };

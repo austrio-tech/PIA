@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "check:ranks": "node scripts/check-ranks.mjs",
     "check:py": "node scripts/check-py.mjs",
     "check:lessons": "node scripts/check-lessons.mjs",

@@ -10,25 +10,29 @@ import { expectedCodes } from "@/lib/variants/store.ts";
 import { notifyFollowers } from "@/lib/accountEmail.ts";
 import { emailConfigured } from "@/lib/email.ts";
 import type { FormState } from "./auth.ts";
+import { rankName } from "@/lib/i18n/index.ts";
+import { getI18n } from "@/lib/i18n/server.ts";
 
 const MAX_WRONG_PER_HOUR = 12;
 
 export async function submitDebrief(_prev: FormState, fd: FormData): Promise<FormState> {
   const user = await requireUser();
+  const { t } = await getI18n();
+  const m = t.debrief;
   const slug = String(fd.get("slug") ?? "");
   const typed = String(fd.get("code") ?? "");
   if (normalizeCode(typed).length !== 8)
-    return { error: "A debrief code has 8 characters, like ABCD-EFGH. Copy it from the end of the pytest report.", values: { code: typed } };
+    return { error: m.shape, values: { code: typed } };
 
   const board = await missionBoard(user.id, user.isAdmin);
-  const mission = board.find((m) => m.slug === slug);
-  if (!mission) return { error: "That mission isn't available." };
-  if (mission.status === "complete") return { ok: "This mission is already logged." };
-  if (mission.status === "locked") return { error: `Finish mission ${pad2(mission.lockedBy ?? 0)} first.` };
+  const mission = board.find((b) => b.slug === slug);
+  if (!mission) return { error: m.notAvailable };
+  if (mission.status === "complete") return { ok: m.already };
+  if (mission.status === "locked") return { error: m.finishFirst(pad2(mission.lockedBy ?? 0)) };
 
   const subject = String(user.id);
   if ((await recentAttempts("debrief", subject, 60)) >= MAX_WRONG_PER_HOUR)
-    return { error: "Too many wrong codes this hour. Take a break and try again later." };
+    return { error: m.tooMany };
 
   // The code is built from this agent's right answers. Every stored version of the lesson is tried, so a
   // student who downloaded before the instructor changed the lesson still gets through.
@@ -36,9 +40,7 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
   if (!expected.some((code) => codesMatch(code, typed))) {
     await recordAttempt("debrief", subject);
     return {
-      error:
-        "That code doesn't match. Copy it exactly as pytest printed it, from a copy of this mission " +
-        "downloaded while signed in as you.",
+      error: m.wrong,
       values: { code: typed },
     };
   }
@@ -48,15 +50,15 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
     mission.id,
   ]);
   revalidatePath("/dashboard");
-  if (!logged.length) return { ok: "This mission is already logged." }; // a second tab got there first
+  if (!logged.length) return { ok: m.already }; // a second tab got there first
 
   const kept = (await keptRanks([user.id])).get(user.id) ?? [];
-  const boardNow = board.map((m) => (m.id === mission.id ? { ...m, status: "complete" as const } : m));
+  const boardNow = board.map((b) => (b.id === mission.id ? { ...b, status: "complete" as const } : b));
   const oldRank = rankFor(boardStanding(board, kept));
   const newRank = rankFor(boardStanding(boardNow, kept));
   let promo = "";
   if (newRank.level > oldRank.level) {
-    promo = ` Promotion: you are now a ${newRank.name}.`;
+    promo = ` ${m.promoted(rankName(t, newRank.name))}`;
     const row = await q<{ id: number }>("insert into rank_ups (user_id, rank, points) values ($1, $2, $3) returning id", [
       user.id,
       newRank.name,
@@ -67,7 +69,7 @@ export async function submitDebrief(_prev: FormState, fd: FormData): Promise<For
       after(() => notifyFollowers(row[0].id, agent, newRank.name, newRank.points));
     }
   }
-  return { ok: `Mission ${pad2(mission.number)} logged: +${mission.points} pts.${promo}` };
+  return { ok: `${m.logged(pad2(mission.number), mission.points)}${promo}` };
 }
 
 /**

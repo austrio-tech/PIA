@@ -13,6 +13,8 @@ import { parseMission, detectParts, detectMission, testsFor, cleanTests } from "
 import { buildSystemPrompt } from "../lib/handler/prompt.ts";
 import { redactBlanks } from "../lib/handler/guard.ts";
 import { guideFor } from "../lib/handler/store.ts";
+import { arabicToEnglish } from "../lib/handler/arabic.ts";
+import { ar } from "../lib/i18n/ar.ts";
 import { buildStudentLesson } from "../lib/variants/build.ts";
 import { generatorInfo } from "../lib/variants/sandbox.ts";
 import { pyRepr } from "../lib/variants/py.ts";
@@ -125,9 +127,43 @@ for (const [q, named, picked, part] of cases) {
 }
 check(detectMission("how do I write a for loop?", lessons) === null, "a general question names no mission");
 
+// The same in Arabic: the words that name a mission or a part are recognised, and nothing else changes.
+const arabicCases = [
+  ["أنا عالق في القفل الثالث", null, 1, "lock3"],
+  ["ساعدني في قفل ٤ من فضلك", null, 1, "lock4"],
+  ["المهمة 2 المحطة 6، ما معنى bool لنص فارغ؟", 2, 5, "station6"],
+  ["لا أفهم المهمة الخامسة", 5, 1, null],
+  ["كيف أحل الوحدة رقم 4؟", null, 6, "module4"],
+  ["ما نوع vault_floor؟", null, 1, "lock2"],
+  ["سؤال عن المنطقة 3 في laser maze", 7, 1, "zone3"],
+  ["ما فاهم موه المطلوب في القفل ثلاثة", null, 1, "lock3"],
+  ["ساعدني في قفل رقم أربعة", null, 1, "lock4"],
+  ["ليش ما يشتغل القفل اثنين؟", null, 1, "lock2"],
+  ["خلّصت مهمة وحدة بس", null, 1, null],
+];
+for (const [q, named, picked, part] of arabicCases) {
+  const text = arabicToEnglish(q);
+  const m = detectMission(text, lessons);
+  check((m?.number ?? null) === named, `Arabic question "${q}" names mission ${named} (got ${m?.number ?? "none"})`);
+  const found = detectParts(text, (m ?? byNum(picked)).doc)[0]?.key ?? null;
+  if (part) check(found === part, `Arabic question "${q}" -> ${part} (got ${found})`);
+}
+check(detectMission(arabicToEnglish("كيف أكتب حلقة for؟"), lessons) === null, "Arabic: a general question names no mission");
+const plainEnglish = "Can you help with lock 3?";
+check(arabicToEnglish(plainEnglish) === plainEnglish, "Arabic: an English question is left alone");
+{
+  const l = byNum(1);
+  const base = { mission: l, missionsSoFar: [l], doc: l.doc, focus: [], tests: "" };
+  check(!/Arabic/.test(buildSystemPrompt(base)), "prompt: English by default");
+  const arabic = buildSystemPrompt({ ...base, lang: "ar" });
+  check(arabic.startsWith(buildSystemPrompt(base)) && /Omani Arabic/.test(arabic), "prompt: Arabic adds to the same rules");
+}
+
 // 4. The reply guard
 const vault = byNum(1);
 const g1 = redactBlanks("Try this:\n```python\nvault_code = int(intercepted_code) + 1\n```", vault.doc.blanks);
+const gAr = redactBlanks("جرّب هذا: vault_code = int(intercepted_code) + 1", vault.doc.blanks, "", [], [], ar.handler.blankedNote);
+check(gAr.redacted.length === 1 && !gAr.text.includes("int(") && gAr.text.includes(ar.handler.blankedNote), "guard: works in an Arabic reply, with an Arabic note");
 check(g1.redacted.includes("vault_code") && !g1.text.includes("int(intercepted_code) + 1"), "guard: blanks a finished line in code");
 const g2 = redactBlanks("So `type_of_mystery_1 = str` would do it.", vault.doc.blanks);
 check(g2.redacted.length === 1 && !g2.text.includes("= str"), "guard: blanks a finished line inline");
