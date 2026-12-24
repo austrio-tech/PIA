@@ -1,15 +1,16 @@
 import Link from "next/link";
+import { cookies } from "next/headers";
 import { requireUser } from "@/lib/auth.ts";
 import { q } from "@/lib/db.ts";
 import {
   boardStanding,
-  isNewMission,
   missionBoard,
   pad2,
   keptRanks,
   rankFor,
   tierProgress,
   unseenMissions,
+  untouched,
   type Mission,
 } from "@/lib/progress.ts";
 import { isTier, type TierKey } from "@/lib/difficulty.ts";
@@ -17,6 +18,7 @@ import { followerCount } from "@/lib/follows.ts";
 import { DebriefForm } from "@/components/DebriefForm.tsx";
 import { ResendVerification } from "@/components/AuthForms.tsx";
 import { SeenMark } from "@/components/SeenMark.tsx";
+import { NEW_COOKIE, readNewTags } from "@/lib/newTags.ts";
 import { emailConfigured } from "@/lib/email.ts";
 import { fmtDate, rankName, tierName, type Lang, type Messages } from "@/lib/i18n/index.ts";
 import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
@@ -61,11 +63,12 @@ export default async function Dashboard({
   ]);
   const rank = rankFor(boardStanding(board, kept.get(user.id) ?? []));
   const points = rank.points;
-  // New since the last visit (the banner; seeing it here means no email about them), and the NEW tags, which stay
-  // on a mission for two weeks or until it's downloaded.
+  // New since the last visit (the banner; seeing it here means no email about them), and the NEW tags, which go away
+  // 24 hours after the agent has seen the mission here, or when it's downloaded.
   const fresh = unseenMissions(board, seen[0]?.missions_seen_at ?? null);
   const freshIds = new Set(fresh.map((m) => m.id));
-  const isNew = (m: Mission) => freshIds.has(m.id) || isNewMission(m, user.created_at);
+  const tags = readNewTags((await cookies()).get(NEW_COOKIE)?.value, user.agent_id);
+  const isNew = (m: Mission) => freshIds.has(m.id) || (untouched(m) && tags.has(m.id));
   const newestFresh = fresh.reduce((a, m) => (m.publishedAt! > a ? m.publishedAt! : a), "");
   const tiers = tierProgress(board).map((l) => ({
     ...l,
@@ -120,7 +123,7 @@ export default async function Dashboard({
               </li>
             ))}
           </ul>
-          <SeenMark upTo={newestFresh} />
+          <SeenMark upTo={newestFresh} agentId={user.agent_id} ids={fresh.map((m) => m.id).join(",")} />
         </div>
       )}
       <section className="dossier">

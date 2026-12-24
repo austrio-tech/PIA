@@ -52,7 +52,8 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   Followers get an email when the agent is promoted (they can turn that off on the Account page).
 - **New missions**: a lesson's `published_at` is set the first time it goes live (re-uploading a fix, or hiding
   and showing it, keeps that date). On the dashboard, a banner lists the missions that went live since the
-  agent's last visit, and a NEW tag stays on a mission (and its level tab) for 14 days or until it's downloaded.
+  agent's last visit, and a NEW tag stays on a mission (and its level tab) until 24 hours after the agent has seen it
+  there, or until it's downloaded (`lib/newTags.ts`, a cookie in their browser).
   Once the banner is on screen, the agent counts as having seen those missions. On the Admin page, "Announce new
   missions" emails each agent who hasn't seen them (see Email below).
 - **Badges**: `components/AgentBadge.tsx` draws the Agency emblem as an SVG; the Account page shows an agent's
