@@ -14,6 +14,7 @@
   --cyan: #62c8f5;
   --radius: 10px;
   --mono: var(--font-mono), ui-monospace, "Cascadia Code", Consolas, monospace;
+  --code: var(--font-mono), ui-monospace, "Cascadia Code", Consolas, monospace; /* always fixed-width, in Arabic too */
   --sans: var(--font-sans), system-ui, "Segoe UI", sans-serif;
 }
 
@@ -95,6 +96,8 @@ h3 { font-size: 19px; font-weight: 600; }
 .btn[disabled] { opacity: 0.55; cursor: progress; }
 .btn-primary { background: var(--amber); color: var(--amber-ink); border-color: var(--amber); }
 .btn-primary:hover { background: #ffc45a; border-color: #ffc45a; }
+.btn-play { color: var(--green); border-color: rgba(61, 220, 143, 0.45); }
+.btn-play::before { content: "\25B6\FE0E"; margin-inline-end: 8px; font-size: 0.8em; }
 .btn-small { padding: 8px 12px; font-size: 13.5px; }
 .btn-danger { color: var(--red); border-color: rgba(255, 100, 100, 0.4); }
 

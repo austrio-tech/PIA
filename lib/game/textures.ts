@@ -1,0 +1,163 @@
+// Every surface in the game is painted here, on a canvas: no image files to download.
+
+import * as THREE from "three";
+
+function canvas(w: number, h: number) {
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  return [c, c.getContext("2d")!] as const;
+}
+
+export function toTexture(c: HTMLCanvasElement, color = true) {
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = 4;
+  if (color) t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function grain(g: CanvasRenderingContext2D, w: number, h: number, n: number, a: number) {
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${Math.random() * a})` : `rgba(0,0,0,${Math.random() * a * 1.6})`;
+    g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2);
+  }
+}
+
+export function wall() {
+  const [c, g] = canvas(512, 768);
+  g.fillStyle = "#5d6873";
+  g.fillRect(0, 0, 512, 768);
+  for (let i = 0; i < 26; i++) {
+    const [x, y, r] = [Math.random() * 512, Math.random() * 768, 60 + Math.random() * 130];
+    const s = g.createRadialGradient(x, y, 0, x, y, r);
+    s.addColorStop(0, `rgba(${Math.random() > 0.5 ? "20,26,34" : "150,160,170"},0.12)`);
+    s.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = s;
+    g.fillRect(0, 0, 512, 768);
+  }
+  g.fillStyle = "#38424d"; // the lower panel
+  g.fillRect(0, 470, 512, 298);
+  g.fillStyle = "#c08a2a";
+  g.fillRect(0, 462, 512, 9);
+  grain(g, 512, 768, 9000, 0.05);
+  g.strokeStyle = "rgba(0,0,0,0.45)";
+  g.lineWidth = 3;
+  g.strokeRect(1, 1, 510, 766);
+  g.beginPath();
+  g.moveTo(256, 471);
+  g.lineTo(256, 740);
+  g.stroke();
+  g.fillStyle = "#171c22";
+  g.fillRect(0, 736, 512, 32);
+  g.fillStyle = "rgba(210,220,230,0.35)";
+  for (const [x, y] of [[18, 490], [238, 490], [274, 490], [494, 490], [18, 718], [238, 718], [274, 718], [494, 718]]) {
+    g.beginPath();
+    g.arc(x, y, 4, 0, 7);
+    g.fill();
+  }
+  return toTexture(c);
+}
+
+export function floor() {
+  const [c, g] = canvas(512, 512);
+  for (let y = 0; y < 2; y++)
+    for (let x = 0; x < 2; x++) {
+      g.fillStyle = (x + y) % 2 ? "#39424c" : "#414b56";
+      g.fillRect(x * 256, y * 256, 256, 256);
+      g.strokeStyle = "#1b2127";
+      g.lineWidth = 5;
+      g.strokeRect(x * 256, y * 256, 256, 256);
+    }
+  grain(g, 512, 512, 9000, 0.06);
+  return toTexture(c);
+}
+
+export function ceiling() {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = "#1d2329";
+  g.fillRect(0, 0, 256, 256);
+  grain(g, 256, 256, 1500, 0.05);
+  g.strokeStyle = "#11151a";
+  g.lineWidth = 6;
+  g.strokeRect(0, 0, 256, 256);
+  return toTexture(c);
+}
+
+export function crate() {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = "#6a5637";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5; i++) {
+    g.fillStyle = i % 2 ? "#5f4c30" : "#735e3d";
+    g.fillRect(0, i * 51, 256, 49);
+  }
+  g.strokeStyle = "#3d301d";
+  g.lineWidth = 22;
+  g.strokeRect(11, 11, 234, 234);
+  g.lineWidth = 16;
+  g.beginPath();
+  g.moveTo(20, 236);
+  g.lineTo(236, 20);
+  g.stroke();
+  grain(g, 256, 256, 3000, 0.07);
+  g.fillStyle = "rgba(20,15,8,0.75)";
+  g.font = "700 34px monospace";
+  g.fillText("PIA", 34, 66);
+  return toTexture(c);
+}
+
+export function metal() {
+  const [c, g] = canvas(256, 256);
+  g.fillStyle = "#6f7b87";
+  g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 256; i += 2) {
+    g.fillStyle = `rgba(${Math.random() > 0.5 ? 255 : 0},${Math.random() > 0.5 ? 255 : 0},255,0.03)`;
+    g.fillRect(0, i, 256, 2);
+  }
+  g.fillStyle = "#e0a63a";
+  for (let i = -1; i < 9; i++) {
+    g.beginPath();
+    g.moveTo(i * 32, 256);
+    g.lineTo(i * 32 + 16, 256);
+    g.lineTo(i * 32 + 40, 226);
+    g.lineTo(i * 32 + 24, 226);
+    g.fill();
+  }
+  grain(g, 256, 256, 2500, 0.05);
+  return toTexture(c);
+}
+
+/** A sign or a monitor: a few lines of text on a dark panel. */
+export function sign(lines: { text: string; color: string; size: number }[], w = 512, h = 256, back = "#07110d") {
+  const [c, g] = canvas(w, h);
+  g.fillStyle = back;
+  g.fillRect(0, 0, w, h);
+  g.strokeStyle = lines[0]?.color ?? "#fff";
+  g.globalAlpha = 0.5;
+  g.lineWidth = 6;
+  g.strokeRect(10, 10, w - 20, h - 20);
+  g.globalAlpha = 1;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  const total = lines.reduce((n, l) => n + l.size * 1.35, 0);
+  let y = h / 2 - total / 2;
+  for (const l of lines) {
+    g.fillStyle = l.color;
+    g.font = `700 ${l.size}px ui-monospace, Consolas, monospace`;
+    g.fillText(l.text, w / 2, y + l.size * 0.67, w - 50);
+    y += l.size * 1.35;
+  }
+  return toTexture(c);
+}
+
+export function glow() {
+  const [c, g] = canvas(128, 128);
+  const s = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  s.addColorStop(0, "rgba(255,255,255,0.9)");
+  s.addColorStop(0.35, "rgba(255,255,255,0.28)");
+  s.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = s;
+  g.fillRect(0, 0, 128, 128);
+  return toTexture(c);
+}

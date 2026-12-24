@@ -1,0 +1,111 @@
+// Which missions can be played as a game, and the building each one takes place in. This file is public:
+// it holds rooms and guards, never anything about a mission's answers.
+//
+// Map: # wall, p pillar, c crate (hides a crouching agent), 1-9 the door that opens with that lock, . floor.
+// One square is CELL metres. npm run check:game walks every level to make sure it can be finished.
+
+export const CELL = 2;
+
+export type Spot = { x: number; z: number };
+export type Dir = "n" | "s" | "e" | "w";
+export type Terminal = Spot & { lock: number; face: Dir }; // face: the side the agent stands on
+export type Guard = { path: Spot[]; speed?: number; leavesAfter?: number; leavesTo?: Spot };
+export type Camera = Spot & { yaw: number; sweep: number; offAfter?: number };
+export type DoorKind = "slide" | "laser" | "vault";
+export type Level = {
+  slug: string;
+  map: string[];
+  start: Spot & { yaw: number };
+  checkpoints: (Spot & { yaw: number })[]; // [n]: where to come back to once n locks are open
+  terminals: Terminal[];
+  final: Terminal; // lock: 0. Runs main.py on the big screen
+  screen: Spot & { face: Dir; width: number; height: number };
+  doors: Record<number, DoorKind>;
+  guards: Guard[];
+  cameras: Camera[];
+  lamps: (Spot & { color?: number })[];
+  wires?: Spot & { face: Dir; lock: number }; // two crossed cables that untangle when the lock opens
+};
+
+// yaw: 0 looks north (up on the map), then turns left: PI/2 west, PI south, -PI/2 east.
+const N = 0, W = Math.PI / 2, S = Math.PI, E = -Math.PI / 2;
+
+const VAULT: Level = {
+  slug: "01_variables_and_data_types",
+  map: [
+    "############################",
+    "#.................#........#",
+    "#..cc..p....p..cc.#........#",
+    "#......p....p.....7........#",
+    "#.................#........#",
+    "#..cc..p....p.....#........#",
+    "#.................#........#",
+    "###6########################",
+    "#........#........#........#",
+    "#..cc....#..cc....#....cc..#",
+    "#........#......c.4........#",
+    "#..c..c..5..c.....#..c...c.#",
+    "#.....c..#..c...c.#..c.....#",
+    "#........#........#........#",
+    "########################3###",
+    "#........#........#........#",
+    "#..cc....#..cc..c.#..cc..c.#",
+    "#........1........#........#",
+    "#.....c..#..c..c..#.c...c..#",
+    "#........#..c..c..2........#",
+    "#........#........#........#",
+    "############################",
+  ],
+  start: { x: 2, z: 19, yaw: -0.8 },
+  checkpoints: [
+    { x: 2, z: 19, yaw: -0.8 },
+    { x: 10, z: 17, yaw: E },
+    { x: 19, z: 19, yaw: E },
+    { x: 24, z: 13, yaw: N },
+    { x: 17, z: 10, yaw: W },
+    { x: 8, z: 11, yaw: W },
+    { x: 3, z: 6, yaw: N },
+    { x: 19, z: 3, yaw: E },
+  ],
+  terminals: [
+    { lock: 1, x: 7, z: 15, face: "s" },
+    { lock: 2, x: 15, z: 15, face: "s" },
+    { lock: 3, x: 26, z: 20, face: "n" },
+    { lock: 4, x: 19, z: 8, face: "s" },
+    { lock: 5, x: 10, z: 13, face: "n" },
+    { lock: 6, x: 1, z: 13, face: "n" },
+    { lock: 7, x: 17, z: 6, face: "n" },
+  ],
+  final: { lock: 0, x: 23, z: 3, face: "w" },
+  screen: { x: 26, z: 3, face: "w", width: 7.2, height: 3.1 },
+  doors: { 1: "slide", 2: "laser", 3: "slide", 4: "slide", 5: "slide", 6: "slide", 7: "vault" },
+  // Everyone starts where the room can be crossed some 2 to 12 seconds after the agent arrives: time to look first.
+  guards: [
+    { path: [{ x: 14, z: 20 }, { x: 14, z: 17 }, { x: 17, z: 17 }, { x: 17, z: 20 }] },
+    { path: [{ x: 26, z: 8 }, { x: 20, z: 8 }, { x: 20, z: 10 }, { x: 26, z: 10 }] },
+    { path: [{ x: 15, z: 8 }, { x: 15, z: 13 }, { x: 11, z: 13 }, { x: 11, z: 8 }] },
+    { path: [{ x: 2, z: 10 }, { x: 2, z: 8 }, { x: 7, z: 8 }, { x: 7, z: 10 }], leavesAfter: 6, leavesTo: { x: 10, z: 11 } },
+    { path: [{ x: 5, z: 6 }, { x: 10, z: 6 }, { x: 10, z: 1 }, { x: 5, z: 1 }] },
+    { path: [{ x: 14, z: 1 }, { x: 14, z: 5 }, { x: 17, z: 5 }, { x: 17, z: 1 }], speed: 1.05 },
+  ],
+  cameras: [
+    { x: 19, z: 15, yaw: S + 0.95, sweep: 0.5 }, // looks south-east over the crates
+    { x: 1, z: 1, yaw: S + 0.75, sweep: 0.55 }, // looks south-east down the hall
+  ],
+  lamps: [
+    { x: 3, z: 17 }, { x: 7, z: 17 },
+    { x: 11, z: 17 }, { x: 15, z: 18 },
+    { x: 21, z: 17 }, { x: 25, z: 18 },
+    { x: 24, z: 11 }, { x: 20, z: 9 },
+    { x: 15, z: 10, color: 0xff7a5c }, { x: 11, z: 11, color: 0xff7a5c },
+    { x: 6, z: 9 }, { x: 2, z: 11 },
+    { x: 3, z: 4 }, { x: 9, z: 3 }, { x: 14, z: 4 },
+    { x: 21, z: 2, color: 0xffd27a }, { x: 24, z: 5, color: 0xffd27a },
+  ],
+  wires: { x: 13, z: 13, face: "n", lock: 5 },
+};
+
+const LEVELS: Record<string, Level> = { [VAULT.slug]: VAULT };
+
+export const levelFor = (slug: string): Level | null => (Object.hasOwn(LEVELS, slug) ? LEVELS[slug] : null);
+export const allLevels = () => Object.values(LEVELS);

@@ -6,31 +6,12 @@ import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth.ts";
 import { missionBoard, pad2 } from "@/lib/progress.ts";
 import { lessonBySlug } from "@/lib/variants/store.ts";
+import { splitGuide } from "@/lib/guide.ts";
 import { Markdown } from "@/components/Markdown.tsx";
 import { dirOf } from "@/lib/i18n/index.ts";
 import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
 
 export const generateMetadata = () => pageTitle("guide");
-
-type Section = { title: string; body: string };
-
-function splitGuide(text: string): { title: string | null; intro: string; sections: Section[] } {
-  const lines = text.replace(/\r\n/g, "\n").split("\n");
-  let title: string | null = null;
-  const intro: string[] = [];
-  const sections: Section[] = [];
-  let inFence = false;
-  for (const line of lines) {
-    if (/^\s*```/.test(line)) inFence = !inFence;
-    const h1 = !inFence && line.match(/^#\s+(.+)$/);
-    const h2 = !inFence && line.match(/^##\s+(.+)$/);
-    if (h1 && title === null && !sections.length) title = h1[1].trim();
-    else if (h2) sections.push({ title: h2[1].trim(), body: "" });
-    else if (sections.length) sections[sections.length - 1].body += line + "\n";
-    else intro.push(line);
-  }
-  return { title, intro: intro.join("\n"), sections };
-}
 
 export default async function GuidePage({ params }: { params: Promise<{ slug: string }> }) {
   const user = await requireUser();

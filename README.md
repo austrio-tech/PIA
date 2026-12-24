@@ -94,6 +94,20 @@ moving to the next group when one is busy; and a memory of the last 3 questions 
 - **Admin page.** Switch it off and on, and read the latest questions with the replies. Students are told
   that you can read them and that questions go to an outside AI service.
 
+## The game (Play it)
+
+Missions with a level (`lib/game/levels.ts`; so far only mission 01) get a **Play it** button on the dashboard, next to the
+download. It opens `/play/<slug>`: a first-person stealth game. The agent sneaks to each terminal, fixes that lock's part of
+the real `main.py`, and the door opens. The last console runs `main.py` on the big screen and logs the mission. No shooting.
+
+- Same access rules, values and tests as the download, and the same debrief code. Opening it counts as a download.
+- Python runs **in the browser** (Pyodide, about 9 MB from the jsdelivr CDN the first time). Endless loops are stopped after 10 seconds.
+  That needs two headers, which `next.config.ts` sends for `/play/*` and `/game/*` only. Open the page with a plain `<a>`, not `<Link>`.
+- Code and open doors are saved in the browser (`localStorage`), not in the database: another computer starts fresh.
+- It needs a keyboard and a bigger screen; phones get a message instead.
+- Doorways are safe spots. When you change guards or cameras, keep every room crossable within about 12 seconds of arriving.
+- Run `npm run check:game` after changing a level (rooms reachable, terminals match the lesson's locks).
+
 ## Email (Google Apps Script)
 
 `lib/email.ts` is a port of the `send_google_email()` helper from your Python app. It POSTs
@@ -153,6 +167,7 @@ npm run check:lessons  # for many made-up students: the real download, then real
                        # the solution (prints the code the server expects), a friend's copy (must fail),
                        # an edited test file (refused); no answer readable in the files
 npm run check:i18n     # English and Arabic: same keys, nothing left untranslated
+npm run check:game     # the game's levels: every terminal can be reached, in order, and matches a lock
 npm run check:handler  # Handler: parts found, questions focused, no student's answer reaches the AI, guard works
 ```
 
@@ -227,9 +242,14 @@ lib/debrief.ts        debrief codes + the conftest.py template (Python and TypeS
 lib/package.ts        builds the download zip
 lib/progress.ts       mission board, unlocking within levels, points, ranks
 app/guide/[slug]      the field guide page
+app/play/[slug]       the game's page (components/game/: the screen, the terminal, the code editor)
+lib/game/             the game: levels.ts (maps), world.ts (walls, sight, routes), engine.ts (3D, guards), people.ts,
+                      python.ts (talks to the Python worker), term.ts (the big screen), mainFile.ts (cuts main.py into locks)
+public/game/          the Python side: the worker and kit.py (runs the tests and main.py)
 lib/handler/          the Handler: mission.ts (what it may see, focus), prompt.ts (its rules),
                       llm.ts (OpenRouter), guard.ts (blanks out answers), store.ts (database, sample copy)
 scripts/check-py.mjs        the prelude vs real Python
 scripts/check-lessons.mjs   the lessons' quality bar (real downloads, real pytest, many students)
+scripts/check-game.mjs      the game's levels
 scripts/check-handler.mjs   Handler check against the real lessons (no AI calls)
 ```

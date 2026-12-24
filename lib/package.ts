@@ -5,22 +5,20 @@ import { zipSync, strToU8 } from "fflate";
 import { conftestFor, seal } from "./debrief.ts";
 import { buildStudentLesson } from "./variants/build.ts";
 
-/** Zip already-built student files. */
-export function zipLesson(opts: {
+/** Everything in a student's folder: their already-built files plus the stamped conftest.py. */
+export function lessonFolder(opts: {
   slug: string;
   number: number;
   files: Record<string, Uint8Array>;
   agentId: string;
   codename: string;
   needed: string[];
-}): Uint8Array {
+}): Record<string, Uint8Array> {
   const seals: Record<string, string> = {};
   for (const name of ["test_main.py", "mission_control.py"]) {
     if (opts.files[name]) seals[name] = seal(opts.files[name]);
   }
-  const entries: Record<string, Uint8Array> = {};
-  for (const [path, data] of Object.entries(opts.files)) entries[`${opts.slug}/${path}`] = data;
-  entries[`${opts.slug}/conftest.py`] = strToU8(
+  const conftest = strToU8(
     conftestFor({
       agentId: opts.agentId,
       codename: opts.codename,
@@ -30,7 +28,13 @@ export function zipLesson(opts: {
       needed: opts.needed,
     }),
   );
-  return zipSync(entries, { level: 6 });
+  return { ...opts.files, "conftest.py": conftest };
+}
+
+/** Zip already-built student files. */
+export function zipLesson(opts: Parameters<typeof lessonFolder>[0]): Uint8Array {
+  const entries = Object.entries(lessonFolder(opts)).map(([path, data]) => [`${opts.slug}/${path}`, data]);
+  return zipSync(Object.fromEntries(entries), { level: 6 });
 }
 
 /** One student's download: run the generator, fill the templates, zip with the stamped conftest.py. */

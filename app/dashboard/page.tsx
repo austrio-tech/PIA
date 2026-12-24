@@ -20,6 +20,7 @@ import { ResendVerification } from "@/components/AuthForms.tsx";
 import { SeenMark } from "@/components/SeenMark.tsx";
 import { NEW_COOKIE, readNewTags } from "@/lib/newTags.ts";
 import { emailConfigured } from "@/lib/email.ts";
+import { levelFor } from "@/lib/game/levels.ts";
 import { arabicBriefings, fillTeaser } from "@/lib/variants/store.ts";
 import { fmtDate, rankName, tierName, type Lang, type Messages } from "@/lib/i18n/index.ts";
 import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
@@ -250,6 +251,8 @@ export default async function Dashboard({
                         href={`/api/lessons/${m.slug}/download`}>
                         {m.downloadedAt ? t.dash.downloadAgain : t.dash.download}
                       </a>
+                      {/* A normal link: the game needs a page of its own (see app/play) */}
+                      {levelFor(m.slug) && <a className="btn btn-play" href={`/play/${m.slug}`} title={t.play.beta}>{t.play.button}</a>}
                       <Link className="btn" href={`/guide/${m.slug}`}>{t.dash.guide}</Link>
                       {m.status !== "complete" && (
                         <Link className="btn" href={`/handler?mission=${m.slug}`}>{t.dash.askHandler}</Link>
