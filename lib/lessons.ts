@@ -110,6 +110,14 @@ export function readBriefing(mainPy: string, slug: string) {
   return { title: title || fallback, topic: topic || fallback, teaser, difficulty };
 }
 
+/**
+ * The mission's description in Arabic: the paragraph that starts with **الموجز:** near the top of guide.ar.md.
+ * null when the guide has none. The text may be cut off somewhere below that paragraph.
+ */
+export function readArabicBrief(guideAr: string): string | null {
+  return guideAr.match(/^\*\*الموجز:\*\*[ \t]*(\S.*?)[ \t]*\r?\n/m)?.[1] ?? null;
+}
+
 /** Group uploaded files into lessons, dropping junk and refusing instructor material. */
 export function parseUpload(input: IncomingFile[]): ParseResult {
   const errors: string[] = [];

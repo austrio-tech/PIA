@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import { q } from "../db.ts";
 import { debriefCode } from "../debrief.ts";
-import { fromBase64Map } from "../lessons.ts";
-import { answerProof, buildStudentLesson, placeholdersIn } from "./build.ts";
+import { fromBase64Map, readArabicBrief } from "../lessons.ts";
+import { answerProof, buildStudentLesson, placeholdersIn, renderText } from "./build.ts";
 import { generatorInfo, makeVariant, seedWords, GeneratorError } from "./sandbox.ts";
 
 const TTL_MS = 60_000;
@@ -23,10 +23,12 @@ export type StoredGenerator = { slug: string; version: number; code: string; sam
 
 const lessonCache = new Map<string, { at: number; lesson: StoredLesson | null }>();
 const generatorCache = new Map<string, { at: number; list: StoredGenerator[] }>();
+let arabicBriefs: { at: number; briefs: Map<string, string> } | null = null;
 
 export function forgetLesson(slug?: string) {
   if (slug) lessonCache.delete(slug);
   else lessonCache.clear();
+  arabicBriefs = null;
 }
 export function forgetGenerators(slug?: string) {
   if (slug) generatorCache.delete(slug);
@@ -53,6 +55,37 @@ export async function lessonBySlug(slug: string): Promise<StoredLesson | null> {
     : null;
   lessonCache.set(slug, { at: Date.now(), lesson });
   return lesson;
+}
+
+/** Mission descriptions in Arabic, by slug, from the top of each guide.ar.md. Missions without one are left out. */
+export async function arabicBriefings(): Promise<Map<string, string>> {
+  if (arabicBriefs && Date.now() - arabicBriefs.at < TTL_MS) return arabicBriefs.briefs;
+  // Files are stored as base64, so the first 4000 characters are the first 3000 bytes: enough for the opening.
+  const rows = await q<{ slug: string; head: string | null }>(
+    "select slug, left(files->>'guide.ar.md', 4000) as head from lessons where published",
+  );
+  const briefs = new Map<string, string>();
+  for (const r of rows) {
+    const brief = r.head && readArabicBrief(Buffer.from(r.head, "base64").toString("utf8"));
+    if (brief) briefs.set(r.slug, brief);
+  }
+  arabicBriefs = { at: Date.now(), briefs };
+  return briefs;
+}
+
+/** A description from main.py may name things that differ per agent ({{$sub_name}}): fill in this agent's own. */
+export async function fillTeaser(slug: string, teaser: string, agentId: string): Promise<string> {
+  if (!placeholdersIn(teaser).length) return teaser;
+  try {
+    const [newest] = await generatorsFor(slug);
+    if (newest) {
+      const { variant } = await makeVariant(newest.code, seedWords(slug, newest.version, agentId));
+      return renderText(teaser, { data: variant.data, salt: "", checks: {}, sealed: null }, slug);
+    }
+  } catch (e) {
+    console.error(`[variants] ${slug}: could not fill its description:`, e);
+  }
+  return ""; // no description is better than one with raw placeholders
 }
 
 /** Every stored version of a lesson's generator, newest first. */

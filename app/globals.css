@@ -430,6 +430,7 @@ td.nowrap { white-space: nowrap; }
 .tier-new {
   margin-inline-start: 6px; font: 700 10.5px var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
   color: #06121a; background: var(--cyan); border-radius: 99px; padding: 1px 6px; vertical-align: 1px;
+  display: inline-block; white-space: nowrap;
 }
 .announce-list { margin: 0 0 12px; padding-inline-start: 20px; }
 .announce-list li { margin: 3px 0; }
@@ -455,6 +456,8 @@ html[lang="ar"] {
 code, pre, kbd, .terminal, .mono, .debrief input { font-family: var(--font-mono), ui-monospace, Consolas, monospace; }
 code, pre, kbd, .terminal { font-variant-ligatures: none; } /* beginners should see == and ... as they type them */
 code, pre, kbd, .terminal { direction: ltr; unicode-bidi: isolate; text-align: left; }
+/* A sum like (a + b) * 2 cut in two at the end of an Arabic line is hard to read: move it to the next line whole. */
+[dir="rtl"] :not(pre) > code { display: inline-block; max-width: 100%; }
 input[type="email"], input[type="password"], .debrief input, #codename { direction: ltr; }
 [dir="rtl"] :is(input[type="email"], input[type="password"], #codename) { text-align: right; }
 [dir="rtl"] #codename:placeholder-shown { direction: rtl; }

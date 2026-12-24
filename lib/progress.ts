@@ -176,24 +176,15 @@ export function buildBoard(rows: BoardRow[], sequential: boolean, isAdmin = fals
 
 // ---------- new missions ----------
 
-/** How long a mission keeps its NEW tag after going live (unless the agent downloads or finishes it first). */
-export const NEW_TAG_DAYS = 14;
-
 const time = (d: string | Date | null | undefined) => (d ? new Date(d).getTime() : NaN);
 
 /** Not started yet (not downloaded, not finished), so "new" can still apply. */
-const untouched = (m: Mission) => m.status === "ready" || m.status === "locked";
+export const untouched = (m: Mission) => m.status === "ready" || m.status === "locked";
 
 /** Missions that went live after `seenAt` and this agent hasn't touched: "new since your last visit". */
 export function unseenMissions(board: Mission[], seenAt: string | Date | null): Mission[] {
   const seen = time(seenAt);
   return board.filter((m) => untouched(m) && time(m.publishedAt) > seen); // no date on either side: not new
-}
-
-/** The NEW tag: went live after the agent joined, in the last NEW_TAG_DAYS days, and not started yet. */
-export function isNewMission(m: Mission, joinedAt: string | Date, now = Date.now()): boolean {
-  const at = time(m.publishedAt);
-  return untouched(m) && at > time(joinedAt) && now - at < NEW_TAG_DAYS * 86_400_000;
 }
 
 /** Points earned on a board: the sum over completed missions. */

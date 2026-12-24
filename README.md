@@ -52,7 +52,8 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   Followers get an email when the agent is promoted (they can turn that off on the Account page).
 - **New missions**: a lesson's `published_at` is set the first time it goes live (re-uploading a fix, or hiding
   and showing it, keeps that date). On the dashboard, a banner lists the missions that went live since the
-  agent's last visit, and a NEW tag stays on a mission (and its level tab) for 14 days or until it's downloaded.
+  agent's last visit, and a NEW tag stays on a mission (and its level tab) until 24 hours after the agent has seen it
+  there, or until it's downloaded (`lib/newTags.ts`, a cookie in their browser).
   Once the banner is on screen, the agent counts as having seen those missions. On the Admin page, "Announce new
   missions" emails each agent who hasn't seen them (see Email below).
 - **Badges**: `components/AgentBadge.tsx` draws the Agency emblem as an SVG; the Account page shows an agent's
@@ -67,9 +68,11 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   key to both files. `npm run typecheck` fails when a key is missing, and `npm run check:i18n` finds untranslated text.
 - **Field guides:** put `guide.ar.md` next to a lesson's `guide.md` and upload the lesson. Arabic pages show it; without
   one they show the English guide with a note. Neither file is ever in a download.
+- **Mission descriptions** on the dashboard: the `**الموجز:** ...` paragraph near the top of `guide.ar.md` (one line). Without it, the
+  English one from `main.py` shows.
 - The Arabic is **Omani Arabic**; technical terms and short button labels stay in the standard form.
 - The Handler answers in the chosen language and understands "القفل الثالث", "القفل ثلاثة" or "المهمة 5" (`lib/handler/arabic.ts`).
-- Still English: the Admin page, the emails, mission titles, topics and teasers, and everything in the download.
+- Still English: the Admin page, the emails, mission titles and topics, and everything in the download.
 
 ## The Handler (chatbot)
 
