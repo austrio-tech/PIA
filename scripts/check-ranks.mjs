@@ -44,7 +44,7 @@ check(rank({ ...all(40), hacker: [39, 40] }).name, "Ghost", "one Hacker mission 
 check(rank({ ...all(40), veteran: [39, 40] }).name, "Spymaster", "Legend needs Ghost's Veteran missions too");
 check(rank({ hacker: [80, 80] }).name, "Spymaster", "points alone never reach Ghost (no Veteran mission live)");
 const short = rank({ ...all(30), veteran: [10, 30], hacker: [0, 30] });
-check(short.next, { name: "Ghost", at: 4500, pointsToGo: 1200, missions: [{ tier: "Veteran", done: 10, total: 30 }] }, "what Ghost still needs");
+check(short.next, { name: "Ghost", at: 4500, pointsToGo: 1200, missions: [{ key: "veteran", tier: "Veteran", done: 10, total: 30 }] }, "what Ghost still needs");
 check(rank({ ...all(31), hacker: [30, 31] }, ["Legend"]).name, "Legend", "a mission added after the promotion");
 check(rank({ beginner: [1, 14] }, ["Cadet", "Old Name"]).name, "Cadet", "an unknown old rank is ignored");
 check(rank({ beginner: [2, 14] }, ["Spymaster"]).pct, 0, "a kept rank never shows a negative bar");

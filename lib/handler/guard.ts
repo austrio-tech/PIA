@@ -5,6 +5,7 @@
 // line in their own message. A function the student has to write (its body is
 // ... in main.py) gets the same treatment: a finished body goes back to "...".
 
+import { en } from "../i18n/en.ts";
 import { blockEnd, bodyCode, readDef } from "./mission.ts";
 
 const PLACEHOLDER = /^(?:|\.\.\.|…|_+|\?+|<[^>]*>|Ellipsis)$/;
@@ -59,6 +60,7 @@ export function redactBlanks(
   studentMessage = "",
   functions: string[] = [],
   updates: string[] = [],
+  note = en.handler.blankedNote, // added under a reply that had an answer blanked out, in the student's language
 ): GuardResult {
   const own = squash(studentMessage);
   const redacted: string[] = [];
@@ -88,9 +90,7 @@ export function redactBlanks(
     });
   }
   if (redacted.length) {
-    text +=
-      "\n\n> The handler blanked out a finished answer. Filling in the blanks is your job, agent: " +
-      "the hints above should get you there.";
+    text += `\n\n> ${note}`;
   }
   return { text, redacted };
 }

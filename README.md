@@ -59,6 +59,18 @@ answers. Everything runs on free tiers: Vercel (Hobby), Neon Postgres and OpenRo
   badges with PNG and SVG downloads. Who earns which badge is still to be decided (`lib/badges.ts`); for now
   the admin has the Director badge.
 
+## English and Arabic
+
+- The button in the top bar switches every student page between English and Arabic (right to left). The choice is kept in
+  a cookie (`pia_lang`) for a year on that browser. English is the default.
+- All texts are in `lib/i18n/en.ts` and `lib/i18n/ar.ts`, with the same keys. Never type text into a student page: add a
+  key to both files. `npm run typecheck` fails when a key is missing, and `npm run check:i18n` finds untranslated text.
+- **Field guides:** put `guide.ar.md` next to a lesson's `guide.md` and upload the lesson. Arabic pages show it; without
+  one they show the English guide with a note. Neither file is ever in a download.
+- The Arabic is **Omani Arabic**; technical terms and short button labels stay in the standard form.
+- The Handler answers in the chosen language and understands "القفل الثالث", "القفل ثلاثة" or "المهمة 5" (`lib/handler/arabic.ts`).
+- Still English: the Admin page, the emails, mission titles, topics and teasers, and everything in the download.
+
 ## The Handler (chatbot)
 
 Students open **Handler** in the menu (or **Ask the handler** on a mission card), pick a mission and,
@@ -137,6 +149,7 @@ npm run check:py       # the generators' Python rules (repr, //, %, round, str m
 npm run check:lessons  # for many made-up students: the real download, then real pytest on the blank copy,
                        # the solution (prints the code the server expects), a friend's copy (must fail),
                        # an edited test file (refused); no answer readable in the files
+npm run check:i18n     # English and Arabic: same keys, nothing left untranslated
 npm run check:handler  # Handler: parts found, questions focused, no student's answer reaches the AI, guard works
 ```
 

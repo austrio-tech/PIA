@@ -10,6 +10,7 @@ import {
   signup,
   type FormState,
 } from "@/app/actions/auth.ts";
+import { useI18n } from "./LangProvider.tsx";
 
 function Notice({ state }: { state: FormState }) {
   if (!state) return null;
@@ -19,26 +20,27 @@ function Notice({ state }: { state: FormState }) {
 }
 
 export function SignupForm() {
+  const t = useI18n().t.auth;
   const [state, action, pending] = useActionState(signup, undefined);
   return (
     <form action={action}>
       <div className="field">
-        <label htmlFor="codename">Codename</label>
+        <label htmlFor="codename">{t.codename}</label>
         <input id="codename" name="codename" type="text" defaultValue={state?.values?.codename} required minLength={3} maxLength={24}
-          placeholder="e.g. Night Owl" autoComplete="nickname" />
-        <p className="hint">What the Agency calls you. 3-24 letters, digits, spaces, - or _.</p>
+          placeholder={t.codenamePlaceholder} autoComplete="nickname" />
+        <p className="hint">{t.codenameHint}</p>
       </div>
       <div className="field">
-        <label htmlFor="email">Email</label>
+        <label htmlFor="email">{t.email}</label>
         <input id="email" name="email" type="email" defaultValue={state?.values?.email} required autoComplete="email" />
       </div>
       <div className="field">
-        <label htmlFor="password">Password</label>
+        <label htmlFor="password">{t.password}</label>
         <input id="password" name="password" type="password" required minLength={8} autoComplete="new-password" />
-        <p className="hint">At least 8 characters.</p>
+        <p className="hint">{t.passwordHint}</p>
       </div>
       <button className="btn btn-primary" style={{ width: "100%" }} disabled={pending}>
-        {pending ? "Issuing your badge..." : "Join the Agency"}
+        {pending ? t.issuing : t.joinLink}
       </button>
       <Notice state={state} />
     </form>
@@ -46,19 +48,20 @@ export function SignupForm() {
 }
 
 export function LoginForm() {
+  const t = useI18n().t.auth;
   const [state, action, pending] = useActionState(login, undefined);
   return (
     <form action={action}>
       <div className="field">
-        <label htmlFor="email">Email</label>
+        <label htmlFor="email">{t.email}</label>
         <input id="email" name="email" type="email" defaultValue={state?.values?.email} required autoComplete="email" />
       </div>
       <div className="field">
-        <label htmlFor="password">Password</label>
+        <label htmlFor="password">{t.password}</label>
         <input id="password" name="password" type="password" required autoComplete="current-password" />
       </div>
       <button className="btn btn-primary" style={{ width: "100%" }} disabled={pending}>
-        {pending ? "Checking clearance..." : "Sign in"}
+        {pending ? t.checking : t.signIn}
       </button>
       <Notice state={state} />
     </form>
@@ -66,34 +69,36 @@ export function LoginForm() {
 }
 
 export function PasswordForm() {
+  const t = useI18n().t.auth;
   const [state, action, pending] = useActionState(changePassword, undefined);
   return (
     <form action={action}>
       <div className="field">
-        <label htmlFor="current">Current password</label>
+        <label htmlFor="current">{t.currentPassword}</label>
         <input id="current" name="current" type="password" required autoComplete="current-password" />
       </div>
       <div className="field">
-        <label htmlFor="next">New password</label>
+        <label htmlFor="next">{t.newPassword}</label>
         <input id="next" name="next" type="password" required minLength={8} autoComplete="new-password" />
       </div>
-      <button className="btn btn-primary" disabled={pending}>{pending ? "Saving..." : "Change password"}</button>
+      <button className="btn btn-primary" disabled={pending}>{pending ? t.saving : t.changePassword}</button>
       <Notice state={state} />
     </form>
   );
 }
 
 export function ForgotForm() {
+  const t = useI18n().t.auth;
   const [state, action, pending] = useActionState(requestPasswordReset, undefined);
   return (
     <form action={action}>
       <div className="field">
-        <label htmlFor="email">Email</label>
+        <label htmlFor="email">{t.email}</label>
         <input id="email" name="email" type="email" defaultValue={state?.values?.email} required autoComplete="email" />
-        <p className="hint">The one you signed up with. We&apos;ll email you a link to choose a new password.</p>
+        <p className="hint">{t.forgotHint}</p>
       </div>
       <button className="btn btn-primary" style={{ width: "100%" }} disabled={pending}>
-        {pending ? "Sending..." : "Email me a reset link"}
+        {pending ? t.sending : t.emailMeLink}
       </button>
       <Notice state={state} />
     </form>
@@ -101,32 +106,34 @@ export function ForgotForm() {
 }
 
 export function ResetForm({ token }: { token: string }) {
+  const t = useI18n().t.auth;
   const [state, action, pending] = useActionState(resetPasswordWithToken, undefined);
   return (
     <form action={action}>
       <input type="hidden" name="token" value={token} />
       <div className="field">
-        <label htmlFor="password">New password</label>
+        <label htmlFor="password">{t.newPassword}</label>
         <input id="password" name="password" type="password" required minLength={8} autoComplete="new-password" />
-        <p className="hint">At least 8 characters.</p>
+        <p className="hint">{t.passwordHint}</p>
       </div>
       <div className="field">
-        <label htmlFor="confirm">New password, again</label>
+        <label htmlFor="confirm">{t.newPasswordAgain}</label>
         <input id="confirm" name="confirm" type="password" required minLength={8} autoComplete="new-password" />
       </div>
       <button className="btn btn-primary" style={{ width: "100%" }} disabled={pending}>
-        {pending ? "Saving..." : "Set new password"}
+        {pending ? t.saving : t.setPassword}
       </button>
       <Notice state={state} />
     </form>
   );
 }
 
-export function ResendVerification({ label = "Send the link again" }: { label?: string }) {
+export function ResendVerification() {
+  const t = useI18n().t.auth;
   const [state, action, pending] = useActionState(resendVerification, undefined);
   return (
     <form action={action} className="resend">
-      <button className="btn btn-small" disabled={pending}>{pending ? "Sending..." : label}</button>
+      <button className="btn btn-small" disabled={pending}>{pending ? t.sending : t.resend}</button>
       <Notice state={state} />
     </form>
   );

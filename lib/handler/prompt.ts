@@ -1,5 +1,6 @@
 // The Handler's standing orders (system prompt), plus the mission context it may use.
 
+import type { Lang } from "../i18n/index.ts";
 import type { MissionDoc, Part } from "./mission.ts";
 
 export type PromptMission = { number: number; title: string; topic: string };
@@ -44,6 +45,14 @@ functions section they write plain top-level code, so don't suggest functions, i
 mission uses them or they ask. Missions numbered 101 and up are for more experienced agents: expect more of them,
 but the hard rules stay the same.`;
 
+const IN_ARABIC = `LANGUAGE: this agent uses the portal in Arabic. Write your whole reply in Omani Arabic, the way a friendly teacher in Muscat
+explains things out loud: موه (what), ليش, وين, كيف, اللي, هذا / هذي, ما (not), ما شي (there is no), تروم (you can), لازم, تبغى, تو (now), واجد,
+بس, عشان, لين, بعدين, شوف, سوّي, جرّب. Keep it natural and easy to read. Don't use Egyptian, Levantine or other Gulf forms (مش, شو, إيش, مب), and
+keep the technical words standard (متغير, قيمة, نص, قائمة, دالة, حلقة). Answer in Arabic even though these instructions are in English (if they write to you in English, answer in English). Keep Python code, keywords, variable
+names, function names, file names, commands and error messages in English inside \`backticks\`, and keep the names of
+the parts as they are in main.py (Lock 3, Step 2). You may explain an English term once in Arabic. The comments in a code
+example stay in English. In Arabic you are "المرشد". Every hard rule above holds in Arabic too: never state a blank's value in words.`;
+
 export function buildSystemPrompt(opts: {
   mission: PromptMission;
   missionsSoFar: PromptMission[];
@@ -51,6 +60,7 @@ export function buildSystemPrompt(opts: {
   focus: Part[];
   tests: string;
   guide?: string;
+  lang?: Lang;
 }): string {
   const { mission, missionsSoFar, doc, focus, tests, guide } = opts;
   const name = `Mission ${pad2(mission.number)} :: ${mission.title}`;
@@ -93,5 +103,6 @@ to guide the agent, never to give an answer away):
 ${tests}
 >>>`;
   }
+  if (opts.lang === "ar") out += `\n\n${IN_ARABIC}`;
   return out;
 }

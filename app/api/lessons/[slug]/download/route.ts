@@ -8,20 +8,22 @@ import { q } from "@/lib/db.ts";
 import { zipLesson } from "@/lib/package.ts";
 import { missionBoard } from "@/lib/progress.ts";
 import { lessonBySlug, studentFiles } from "@/lib/variants/store.ts";
+import { getI18n } from "@/lib/i18n/server.ts";
 
 export async function GET(request: Request, ctx: { params: Promise<{ slug: string }> }) {
   const user = await getCurrentUser();
   if (!user) return Response.redirect(new URL("/login", request.url), 303);
 
+  const m = (await getI18n()).t.download;
   const { slug } = await ctx.params;
   const lesson = await lessonBySlug(slug);
   if (!lesson || (!lesson.published && !user.isAdmin)) {
-    return new Response("Mission not found.", { status: 404 });
+    return new Response(m.notFound, { status: 404 });
   }
   if (!user.isAdmin) {
-    const mission = (await missionBoard(user.id)).find((m) => m.slug === slug);
+    const mission = (await missionBoard(user.id)).find((b) => b.slug === slug);
     if (!mission || mission.status === "locked") {
-      return new Response("This mission is still locked. Finish the one before it in the same level first.", { status: 403 });
+      return new Response(m.locked, { status: 403 });
     }
   }
 
@@ -30,10 +32,10 @@ export async function GET(request: Request, ctx: { params: Promise<{ slug: strin
     built = await studentFiles(lesson, user.agent_id);
   } catch (e) {
     console.error(`[download] ${slug} for ${user.agent_id}:`, e);
-    return new Response("This mission couldn't be prepared right now. Please tell your instructor.", { status: 500 });
+    return new Response(m.failed, { status: 500 });
   }
   if (!built) {
-    return new Response("This mission isn't ready yet: the instructor still has to upload its values file.", {
+    return new Response(m.notReady, {
       status: 409,
     });
   }

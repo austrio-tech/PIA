@@ -3,32 +3,34 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth.ts";
 import { emailConfigured } from "@/lib/email.ts";
 import { LoginForm } from "@/components/AuthForms.tsx";
+import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
 
-export const metadata = { title: "Sign in | PIA Agent Portal" };
+export const generateMetadata = () => pageTitle("login");
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ email?: string }> }) {
   if (await getCurrentUser()) redirect("/dashboard");
+  const t = (await getI18n()).t.auth;
   const { email } = await searchParams;
   return (
     <div className="wrap narrow auth">
-      <div className="eyebrow">Agent sign-in</div>
-      <h1>Welcome back, agent.</h1>
-      <p className="muted">Your missions are where you left them.</p>
-      {email === "confirmed" && <p className="notice ok" role="status">Email confirmed. Sign in to carry on.</p>}
+      <div className="eyebrow">{t.loginEyebrow}</div>
+      <h1>{t.loginTitle}</h1>
+      <p className="muted">{t.loginLead}</p>
+      {email === "confirmed" && <p className="notice ok" role="status">{t.confirmedSignIn}</p>}
       {email === "link-expired" && (
         <p className="notice error" role="alert">
-          That confirmation link has expired or was already used. Sign in and send a new one from your dashboard.
+          {t.linkExpiredSignIn}
         </p>
       )}
       <div className="panel">
         <LoginForm />
       </div>
       <p className="switch">
-        New here? <Link href="/signup">Join the Agency</Link>.{" "}
+        {t.newHere} <Link href="/signup">{t.joinLink}</Link>.{" "}
         {emailConfigured() ? (
-          <Link href="/forgot">Forgot your password?</Link>
+          <Link href="/forgot">{t.forgotLink}</Link>
         ) : (
-          "Forgot your password? Ask your instructor to reset it."
+          t.forgotAsk
         )}
       </p>
     </div>

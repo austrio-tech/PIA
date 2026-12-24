@@ -4,12 +4,14 @@ import { missionBoard, pad2 } from "@/lib/progress.ts";
 import { handlerConfigured } from "@/lib/handler/llm.ts";
 import { conversation, dailyLimit, handlerEnabled, lessonParts, questionsToday } from "@/lib/handler/store.ts";
 import { HandlerChat, type ChatLine, type ChatMission } from "@/components/HandlerChat.tsx";
+import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
 
-export const metadata = { title: "Handler | PIA Agent Portal" };
+export const generateMetadata = () => pageTitle("handler");
 
 export default async function HandlerPage({ searchParams }: { searchParams: Promise<{ mission?: string }> }) {
   const user = await requireUser();
   const { mission: wanted } = await searchParams;
+  const t = (await getI18n()).t.handler;
   const [board, enabled, used, history] = await Promise.all([
     missionBoard(user.id, user.isAdmin),
     handlerEnabled(),
@@ -37,39 +39,38 @@ export default async function HandlerPage({ searchParams }: { searchParams: Prom
     id: String(h.id),
     role: h.role,
     content: h.content,
-    tag: h.role === "user" && h.number !== null ? `Mission ${pad2(h.number)}${h.focus ? ` / ${h.focus}` : ""}` : undefined,
+    tag: h.role === "user" && h.number !== null ? t.tag(pad2(h.number), h.focus) : undefined,
     flagged: h.flagged,
   }));
 
   return (
     <div className="wrap">
       <div className="handler-head">
-        <div className="eyebrow">Secure line</div>
-        <h1>Ask your handler</h1>
+        <div className="eyebrow">{t.eyebrow}</div>
+        <h1>{t.title}</h1>
         <p className="muted">
-          Stuck on a lock? Your handler helps you think it through, one hint at a time. It will never hand you
-          the answer, and it only talks Python and PIA missions.
+          {t.lead}
         </p>
       </div>
 
       {!configured && (
         <div className="notice error">
           {user.isAdmin
-            ? "The handler needs an OpenRouter key: set OPENROUTER_API_KEY (see the README), then redeploy."
-            : "The handler is off duty right now. Check back later, agent."}
+            ? t.needsKey
+            : t.offDuty}
         </div>
       )}
       {configured && !enabled && (
         <div className="notice error">
           {user.isAdmin
-            ? "The handler is switched off for students (Admin page). You can still use it to test."
-            : "The handler is off duty right now. Check back later, agent."}
+            ? t.offForStudents
+            : t.offDuty}
         </div>
       )}
 
       {missions.length === 0 ? (
         <div className="panel empty">
-          No missions are open yet. <Link href="/dashboard">Back to your missions</Link>.
+          {t.noMissions} <Link href="/dashboard">{t.backToMissions}</Link>.
         </div>
       ) : (
         <HandlerChat
@@ -82,8 +83,7 @@ export default async function HandlerPage({ searchParams }: { searchParams: Prom
       )}
 
       <p className="muted small handler-note">
-        Your questions go to an outside AI service to be answered, so don&apos;t share personal details here.
-        Your instructor can read these conversations.
+        {t.privacy}
       </p>
     </div>
   );

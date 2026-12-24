@@ -3,24 +3,26 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth.ts";
 import { emailConfigured } from "@/lib/email.ts";
 import { ForgotForm } from "@/components/AuthForms.tsx";
+import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
 
-export const metadata = { title: "Forgot password | PIA Agent Portal" };
+export const generateMetadata = () => pageTitle("forgot");
 
 export default async function ForgotPage() {
   if (await getCurrentUser()) redirect("/account");
+  const t = (await getI18n()).t.auth;
   return (
     <div className="wrap narrow auth">
-      <div className="eyebrow">Lost your keys?</div>
-      <h1>Reset your password</h1>
+      <div className="eyebrow">{t.forgotEyebrow}</div>
+      <h1>{t.forgotTitle}</h1>
       {emailConfigured() ? (
         <div className="panel">
           <ForgotForm />
         </div>
       ) : (
-        <p className="muted">Password reset by email isn&apos;t set up yet. Ask your instructor to reset it for you.</p>
+        <p className="muted">{t.forgotOff}</p>
       )}
       <p className="switch">
-        Remembered it? <Link href="/login">Sign in</Link>.
+        {t.remembered} <Link href="/login">{t.signIn}</Link>.
       </p>
     </div>
   );

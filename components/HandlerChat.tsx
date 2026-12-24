@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { newConversation } from "@/app/actions/handler.ts";
 import { Markdown } from "./Markdown.tsx";
+import { useI18n } from "./LangProvider.tsx";
 
 export type ChatMission = { slug: string; number: string; title: string; parts: { key: string; label: string }[] };
 export type ChatLine = {
@@ -29,6 +30,7 @@ export function HandlerChat(props: {
   left: number | null;
   available: boolean;
 }) {
+  const t = useI18n().t.handler;
   const [slug, setSlug] = useState(props.initialSlug);
   const [part, setPart] = useState("");
   const [lines, setLines] = useState<ChatLine[]>(props.history);
@@ -61,20 +63,20 @@ export function HandlerChat(props: {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ slug: mission.slug, part, message }),
       });
-      data = await res.json().catch(() => ({ error: "The handler's line went dead. Try again in a minute." }));
-      if (!res.ok && !data.error) data.error = "Something went wrong. Try again.";
+      data = await res.json().catch(() => ({ error: t.lineDead }));
+      if (!res.ok && !data.error) data.error = t.wentWrong;
     } catch {
-      data = { error: "Couldn't reach the handler. Check your connection and try again." };
+      data = { error: t.unreachable };
     }
     setPending(false);
     if (data.error || !data.reply) {
       setLines((l) => l.filter((x) => x !== temp));
       setText(message); // give their words back
-      setError(data.error ?? "No reply. Try again.");
+      setError(data.error ?? t.noReply);
       return;
     }
     const tag = data.mission
-      ? `Mission ${data.mission.number}${data.focus ? ` / ${data.focus}` : ""}`
+      ? t.tag(data.mission.number, data.focus ?? "")
       : undefined;
     if (data.mission && data.mission.slug !== mission.slug) {
       setSlug(data.mission.slug); // the question named another mission
@@ -95,35 +97,35 @@ export function HandlerChat(props: {
     });
   }
 
-  const firstPart = mission?.parts[0]?.label.split(":")[0] || "the first part";
+  const firstPart = mission?.parts[0]?.label.split(":")[0] || t.firstPart;
   const starters = [
-    `I don't understand what ${partLabel ?? "this mission"} is asking me to do.`,
-    `Give me a nudge on ${partLabel ?? firstPart}: I'm stuck.`,
-    "I got an error. What does it mean? (paste it below)",
+    t.starterWhat(partLabel ?? t.thisMission),
+    t.starterNudge(partLabel ?? firstPart),
+    t.starterError,
   ];
 
   return (
     <div className="chat">
       <div className="chat-bar">
         <label className="chat-pick">
-          <span>Mission</span>
+          <span>{t.mission}</span>
           <select value={mission?.slug} onChange={(e) => { setSlug(e.target.value); setPart(""); }}>
             {props.missions.map((m) => (
-              <option key={m.slug} value={m.slug}>{m.number} {m.title}</option>
+              <option key={m.slug} value={m.slug} dir="ltr">{`\u2066${m.number} ${m.title}\u2069`}</option>
             ))}
           </select>
         </label>
         <label className="chat-pick">
-          <span>Part</span>
+          <span>{t.part}</span>
           <select value={part} onChange={(e) => setPart(e.target.value)}>
-            <option value="">Any part (I'll say which)</option>
+            <option value="">{t.anyPart}</option>
             {mission?.parts.map((p) => (
-              <option key={p.key} value={p.key}>{p.label}</option>
+              <option key={p.key} value={p.key} dir="ltr">{`\u2066${p.label}\u2069`}</option>
             ))}
           </select>
         </label>
         <button className="btn btn-small" type="button" onClick={fresh} disabled={clearing || pending || !lines.length}>
-          {clearing ? "Clearing..." : "New conversation"}
+          {clearing ? t.clearing : t.newConversation}
         </button>
       </div>
 
@@ -131,8 +133,7 @@ export function HandlerChat(props: {
         {lines.length === 0 && !pending && (
           <div className="chat-empty">
             <p>
-              <b>Handler here.</b> Tell me which lock, station or step you're on and what you've tried.
-              I won't hand you answers, but I'll help you find them.
+              <b>{t.hello}</b> {t.helloText}
             </p>
             {props.available && (
               <div className="chat-starters">
@@ -146,17 +147,17 @@ export function HandlerChat(props: {
         {lines.map((l) => (
           <div key={l.id} className={`msg ${l.role}`}>
             <div className="who">
-              {l.role === "user" ? "You" : "Handler"}
+              {l.role === "user" ? t.you : t.name}
               {l.tag && <span className="msg-tag">{l.tag}</span>}
-              {l.flagged && <span className="msg-tag warn">answer blanked out</span>}
+              {l.flagged && <span className="msg-tag warn">{t.blanked}</span>}
             </div>
-            {l.role === "assistant" ? <Markdown text={l.content} /> : <div className="plain">{l.content}</div>}
+            {l.role === "assistant" ? <Markdown text={l.content} /> : <div className="plain" dir="auto">{l.content}</div>}
           </div>
         ))}
         {pending && (
           <div className="msg assistant">
-            <div className="who">Handler</div>
-            <div className="typing">Decrypting your question<span>.</span><span>.</span><span>.</span></div>
+            <div className="who">{t.name}</div>
+            <div className="typing">{t.typing}<span>.</span><span>.</span><span>.</span></div>
           </div>
         )}
       </div>
@@ -179,17 +180,18 @@ export function HandlerChat(props: {
               send(text);
             }
           }}
-          placeholder={props.available ? `Ask about ${partLabel ?? "your mission"}... (Shift+Enter for a new line)` : "The handler is off duty."}
+          placeholder={props.available ? t.askAbout(partLabel ?? t.yourMission) : t.offDutyShort}
+          dir={text ? "auto" : undefined}
           rows={3}
           maxLength={3000}
           disabled={!props.available}
-          aria-label="Your question for the handler"
+          aria-label={t.inputLabel}
         />
         <button className="btn btn-primary" disabled={!props.available || pending || !text.trim()}>
-          {pending ? "Waiting..." : "Send"}
+          {pending ? t.waiting : t.send}
         </button>
       </form>
-      {left !== null && <p className="muted small chat-left">{left} {left === 1 ? "question" : "questions"} left today.</p>}
+      {left !== null && <p className="muted small chat-left">{t.left(left)}</p>}
     </div>
   );
 }
