@@ -20,6 +20,7 @@ import { ResendVerification } from "@/components/AuthForms.tsx";
 import { SeenMark } from "@/components/SeenMark.tsx";
 import { NEW_COOKIE, readNewTags } from "@/lib/newTags.ts";
 import { emailConfigured } from "@/lib/email.ts";
+import { arabicBriefings, fillTeaser } from "@/lib/variants/store.ts";
 import { fmtDate, rankName, tierName, type Lang, type Messages } from "@/lib/i18n/index.ts";
 import { getI18n, pageTitle } from "@/lib/i18n/server.ts";
 import { Rich } from "@/components/Markdown.tsx";
@@ -76,6 +77,13 @@ export default async function Dashboard({
   }));
   const tier = notice.tier && isTier(notice.tier) ? notice.tier : defaultTier(board);
   const missions = board.filter((m) => m.difficulty === tier);
+  // Descriptions of the missions on screen: Arabic when the lesson has one, else the English one from main.py.
+  const briefs = lang === "ar" ? await arabicBriefings() : null;
+  const teasers = new Map(
+    await Promise.all(
+      missions.map(async (m) => [m.slug, briefs?.get(m.slug) ?? (await fillTeaser(m.slug, m.teaser, user.agent_id))] as const),
+    ),
+  );
   const next = rank.next;
   const doneAll = board.filter((m) => m.status === "complete").length;
 
@@ -231,7 +239,7 @@ export default async function Dashboard({
                     <span className="chip amb">{t.common.pts(m.points)}</span>
                     <StatusChip m={m} lang={lang} t={t} />
                   </div>
-                  {m.teaser && <p className="teaser" dir="auto">{m.teaser}</p>}
+                  {teasers.get(m.slug) && <p className="teaser" dir="auto">{teasers.get(m.slug)}</p>}
                   {m.status === "locked" ? (
                     <p className="muted small" style={{ margin: 0 }}>
                       {t.dash.finishFirst(pad2(m.lockedBy ?? 0))}
