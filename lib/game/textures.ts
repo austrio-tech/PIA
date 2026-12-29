@@ -1,4 +1,5 @@
-// Every surface in the game is painted here, on a canvas: no image files to download.
+// Every surface in the game: painted here on a canvas, with the grain of real photographed walls, floors, steel and wood
+// (public/game/look, CC0) worked in once those have loaded. Without them the painted ones alone still do.
 
 import * as THREE from "three";
 
@@ -22,6 +23,57 @@ function grain(g: CanvasRenderingContext2D, w: number, h: number, n: number, a: 
     g.fillStyle = Math.random() > 0.5 ? `rgba(255,255,255,${Math.random() * a})` : `rgba(0,0,0,${Math.random() * a * 1.6})`;
     g.fillRect(Math.random() * w, Math.random() * h, 1 + Math.random() * 2, 1 + Math.random() * 2);
   }
+}
+
+export type Look = Record<"wall" | "floor" | "steel" | "wood", { color: HTMLImageElement; normal: THREE.Texture; rough: THREE.Texture }>;
+
+/** The photographed surfaces. null when one didn't arrive: the game then uses the painted ones only. */
+export async function loadLook(): Promise<Look | null> {
+  const [images, maps] = [new THREE.ImageLoader(), new THREE.TextureLoader()];
+  const one = async (name: string) => {
+    const [color, normal, rough] = await Promise.all([
+      images.loadAsync(`/game/look/${name}-color.webp`), maps.loadAsync(`/game/look/${name}-normal.webp`), maps.loadAsync(`/game/look/${name}-rough.webp`),
+    ]);
+    for (const t of [normal, rough]) {
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 4;
+    }
+    return { color, normal, rough };
+  };
+  try {
+    const [wall, floor, steel, wood] = await Promise.all(["wall", "floor", "steel", "wood"].map(one));
+    return { wall, floor, steel, wood };
+  } catch (e) {
+    console.warn("[game] painted surfaces only:", e);
+    return null;
+  }
+}
+
+/** Works a photograph's light and dark into a painted surface. */
+export function photo(t: THREE.CanvasTexture, image: HTMLImageElement | undefined, strength: number) {
+  if (!image) return t;
+  const c = t.image as HTMLCanvasElement;
+  const g = c.getContext("2d")!;
+  g.save();
+  g.globalCompositeOperation = "overlay";
+  g.globalAlpha = strength;
+  g.drawImage(image, 0, 0, c.width, c.height);
+  g.restore();
+  t.needsUpdate = true;
+  return t;
+}
+
+/** Woven cloth, for the uniforms. */
+export function weave() {
+  const [c, g] = canvas(64, 64);
+  for (let y = 0; y < 64; y += 4)
+    for (let x = 0; x < 64; x += 4) {
+      g.fillStyle = ((x + y) / 4) % 2 ? "#9a9a9a" : "#707070";
+      g.fillRect(x, y, 4, 4);
+    }
+  const t = toTexture(c, false);
+  t.repeat.set(9, 9);
+  return t;
 }
 
 export function wall(base = "#5d6873", panel = "#38424d", stripe = "#c08a2a") {
@@ -159,5 +211,28 @@ export function glow() {
   s.addColorStop(1, "rgba(255,255,255,0)");
   g.fillStyle = s;
   g.fillRect(0, 0, 128, 128);
+  return toTexture(c);
+}
+
+/** A puff of smoke: many soft blobs, brighter on top. */
+export function smoke() {
+  const [c, g] = canvas(256, 256);
+  for (let i = 0; i < 90; i++) {
+    const [a, d] = [Math.random() * 7, Math.random() ** 0.7 * 74];
+    const [x, y, r] = [128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 18 + Math.random() * 34];
+    const s = g.createRadialGradient(x, y, 0, x, y, r);
+    const light = Math.round(200 - (y - 128) * 0.55 + Math.random() * 25);
+    s.addColorStop(0, `rgba(${light},${light},${light},0.22)`);
+    s.addColorStop(1, `rgba(${light},${light},${light},0)`);
+    g.fillStyle = s;
+    g.fillRect(0, 0, 256, 256);
+  }
+  return toTexture(c);
+}
+
+/** A photograph just as it is. */
+export function picture(image: HTMLImageElement) {
+  const [c, g] = canvas(image.naturalWidth, image.naturalHeight);
+  g.drawImage(image, 0, 0);
   return toTexture(c);
 }

@@ -25,18 +25,20 @@
     "@neondatabase/serverless": "^1.2.2",
     "codemirror": "^6.0.2",
     "fflate": "^0.8.4",
+    "n8ao": "^2.1.2",
     "next": "^16.5.1",
+    "postprocessing": "^6.39.6",
     "quickjs-emscripten-core": "0.32.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "three": "^0.188.0"
+    "three": "^0.185.1"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.20.7",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@types/three": "^0.188.0",
+    "@types/three": "^0.185.4",
     "typescript": "^7.0.2"
   }
 }

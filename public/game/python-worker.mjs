@@ -1,6 +1,6 @@
 // Real Python for the game: Pyodide in a worker, so a slow or endless program never freezes the page.
-// In:  { type: "init", files, flag }   { type: "check" | "play", id, main, columns, lines }
-// Out: { type: "ready" }   { type: "done", id, result }   { type: "text", text }   { type: "limit", seconds }   { type: "fatal" }
+// In:  { type: "init", files, flag }   { type: "check" | "ending", id, main }
+// Out: { type: "ready" }   { type: "done", id, result }   { type: "limit", seconds }   { type: "fatal" }
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
 let py;
@@ -22,14 +22,7 @@ async function init({ files, flag: shared }) {
       say({ type: "limit", seconds });
     },
   });
-  const dec = new TextDecoder();
-  py.setStdout({
-    isatty: true,
-    write(bytes) {
-      say({ type: "text", text: dec.decode(bytes, { stream: true }) });
-      return bytes.length;
-    },
-  });
+  py.setStdout({ batched() {} });
   const kit = await fetch(new URL("./kit.py", import.meta.url));
   if (!kit.ok) throw new Error("kit.py: " + kit.status);
   py.FS.writeFile("/home/pyodide/kit.py", await kit.text());
@@ -43,7 +36,7 @@ onmessage = async ({ data: m }) => {
     if (m.type === "init") return await init(m);
     if (flag) flag[0] = 0;
     const kit = py.pyimport("kit");
-    const result = m.type === "check" ? JSON.parse(kit.check(m.main)) : (kit.play(m.main, m.columns, m.lines), null);
+    const result = m.type === "check" ? JSON.parse(kit.check(m.main)) : JSON.parse(kit.ending(m.main));
     say({ type: "done", id: m.id, result });
   } catch (e) {
     say({ type: "fatal", id: m.id, message: String(e).slice(-600) });

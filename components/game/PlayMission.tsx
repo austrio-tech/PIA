@@ -3,20 +3,29 @@
 // A mission as a game: the 3D building (lib/game/engine.ts), real Python in the browser (lib/game/python.ts), and
 // everything on top of them. Progress and code are kept in this browser only; the server just gets the debrief code.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { submitDebrief } from "@/app/actions/missions.ts";
 import { useI18n } from "@/components/LangProvider.tsx";
 import { Rich } from "@/components/Markdown.tsx";
 import type { Lang } from "@/lib/i18n/index.ts";
+import { type Card, cardFrom, drawBoard, drawCard, type Row } from "@/lib/game/card.ts";
 import type { Game, GameEvent } from "@/lib/game/engine.ts";
 import { levelFor } from "@/lib/game/levels.ts";
-import { PythonRunner } from "@/lib/game/python.ts";
-import { drawTerm, Term } from "@/lib/game/term.ts";
+import type { Quality } from "@/lib/game/look.ts";
+import { partsOf } from "@/lib/game/mainFile.ts";
+import { type Ending, type Facts, PythonRunner } from "@/lib/game/python.ts";
+import { FlightDeck, FlightLog, Replay } from "./Dashboards.tsx";
 import { Terminal, type GuidePart } from "./Terminal.tsx";
 
-type Phase = "brief" | "play" | "paused" | "terminal" | "caught" | "finale" | "done";
-type Saved = { base: string; main: string; opened: number };
-const SCREEN = { columns: 84, lines: 34 };
+type Phase = "brief" | "play" | "paused" | "terminal" | "card" | "caught" | "finale" | "done";
+type Films = typeof import("@/lib/game/films.ts");
+type Saved = { base: string; main: string; opened: number; room?: number; card?: Card };
+type Voice = "card" | "guard1" | "guard2" | "camera1" | "camera2" | "vault" | "go" | "liftoff" | "stage" | "orbit";
+type BoardRow = Omit<Row, "name">;
+type BoardBig = Parameters<typeof drawBoard>[4];
+type Said = { who: string; text: string };
+const QUALITY_KEY = "pia_play_graphics";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A short mark of main.py as issued: saved code is only used with the copy it was written for. */
 function mark(s: string) {
@@ -43,7 +52,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   guide: GuidePart[];
   guideLang: Lang;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const p = t.play;
   const words = p.levels[slug as keyof typeof p.levels];
   const level = levelFor(slug)!;
@@ -56,6 +65,12 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const python = useRef<PythonRunner | null>(null);
   const phaseRef = useRef<Phase>("brief");
   const arrow = useRef<HTMLSpanElement>(null);
+  const films = useRef<Films | null>(null);
+  const roomRef = useRef(0);
+  const cardRef = useRef<Card | null>(null);
+  const skipped = useRef(false);
+  const fresh = useRef(false); // lock 1 was opened a moment ago: the card is still to be printed
+  const cue = useRef<(name: string, n?: number) => void>(() => {});
 
   const [phase, setPhaseState] = useState<Phase>("brief");
   const [loaded, setLoaded] = useState(false);
@@ -73,6 +88,14 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const [sure, setSure] = useState(false);
   const [code, setCode] = useState("");
   const [log, setLog] = useState<{ ok?: string; error?: string } | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  const [caught, setCaught] = useState<{ by: "guard" | "camera"; feed: boolean } | null>(null);
+  const [held, setHeld] = useState(false); // the card is out of the printer, or up in front of the agent
+  const [quality, setQuality] = useState<Quality>("medium");
+  const [ending, setEnding] = useState<Ending | null>(null);
+  const [shot, setShot] = useState(-1);
+  const [flight, setFlight] = useState<{ t: number; cam: string } | null>(null);
+  const [event, setEvent] = useState("");
   const mainRef = useRef(blank);
   const openedRef = useRef(0);
 
@@ -88,7 +111,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       setMain(m);
       setOpened(n);
       try {
-        localStorage.setItem(storeKey, JSON.stringify({ base: mark(blank), main: m, opened: n } satisfies Saved));
+        localStorage.setItem(storeKey, JSON.stringify({ base: mark(blank), main: m, opened: n, room: roomRef.current, card: cardRef.current ?? undefined } satisfies Saved));
       } catch {
         // private window or full storage: the game still works, it just won't be remembered
       }
@@ -108,6 +131,11 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     setTouch(matchMedia("(pointer: coarse)").matches && !matchMedia("(any-pointer: fine)").matches);
     const saved = read(storeKey, mark(blank));
     const from = Math.max(0, Math.min(total, saved?.opened ?? 0));
+    roomRef.current = Math.max(0, Math.min(from, Number.isInteger(saved?.room) ? saved!.room! : from));
+    cardRef.current = saved?.card ?? null;
+    const wanted = localStorage.getItem(QUALITY_KEY);
+    const graphics: Quality = wanted === "low" || wanted === "high" ? wanted : "medium";
+    setQuality(graphics);
     if (saved) save(saved.main, from);
     const runner = new PythonRunner(files);
     python.current = runner;
@@ -121,7 +149,13 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       else if (e.type === "way") {
         setMetres(e.metres);
         if (arrow.current) arrow.current.style.transform = `rotate(${-e.angle}rad)`;
-      } else if (e.type === "caught") setPhase("caught");
+      } else if (e.type === "caught") onCaught.current(e.by);
+      else if (e.type === "room") {
+        roomRef.current = e.room;
+        save(mainRef.current, openedRef.current);
+      } else if (e.type === "quality") setQuality(e.quality);
+      else if (e.type === "cue") cue.current(e.name, e.n);
+      else if (e.type === "flight") setFlight({ t: e.t, cam: e.cam });
       else if (e.type === "unlocked" && phaseRef.current === "play") {
         game.current?.pause();
         setPhase("paused");
@@ -131,15 +165,17 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
         setPhase("terminal");
       }
     };
-    import("@/lib/game/engine.ts")
-      .then(({ Game }) => {
+    Promise.all([import("@/lib/game/engine.ts"), import("@/lib/game/films.ts"), import("@/lib/game/textures.ts").then((x) => x.loadLook())])
+      .then(([{ Game }, scenes, look]) => {
         if (gone) return;
+        films.current = scenes;
         const probe = document.createElement("canvas").getContext("webgl2");
         if (!probe) return setBroken("noGraphics");
         probe.getExtension("WEBGL_lose_context")?.loseContext();
-        game.current = new Game(canvas.current!, level, from, onEvent);
-        if (process.env.NEXT_PUBLIC_GAME_PEEK) (window as unknown as { __game: Game }).__game = game.current;
-        setLoaded(true);
+        game.current = new Game(canvas.current!, level, from, onEvent, { quality: graphics, room: roomRef.current, look });
+        if (cardRef.current) game.current.setCard(drawCard(cardRef.current, agentId));
+        if (process.env.NEXT_PUBLIC_GAME_PEEK) Object.assign(window, { __game: game.current, __films: scenes });
+        return game.current.warm().then(() => gone || setLoaded(true));
       })
       .catch((e) => {
         console.error("[game]", e);
@@ -160,9 +196,96 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   }, [loaded, rocketName]);
 
   const go = useCallback(() => {
+    setSaid(null);
+    setCaught(null);
     setPhase("play");
     game.current?.play();
   }, [setPhase]);
+
+  /** Somebody speaks: the recorded voice, and the words on the page. */
+  const say = useCallback((who: string, clip: Voice) => {
+    const name = cardRef.current?.name;
+    setSaid({ who, text: p.voice[clip].replace("{name}", name ? ` ${name}` : "") });
+    return game.current?.sound.say(lang, clip) ?? Promise.resolve();
+  }, [lang, p]);
+
+  // The boards on the big screen always show where the mission stands.
+  const names = useMemo(() => partsOf(blank).map((x) => x.title.replace(/^.* \+ /, "")), [blank]);
+  const board = useCallback((rows: (i: number) => BoardRow, big: BoardBig) => {
+    game.current?.onScreen((ctx) => drawBoard(ctx, level.rocket ? "LAUNCH CONTROL" : "VAULT SECURITY", level.signs.done,
+      level.terminals.map((x, i) => ({ name: `${x.lock}  ${names[i] ?? ""}`, ...rows(i) })), big));
+  }, [level, names]);
+  useEffect(() => {
+    if (!loaded) return;
+    board((i) => (i < opened ? { state: "ok", note: "" } : { state: "wait", note: "" }),
+      level.rocket ? { label: "COUNTDOWN", text: opened >= total ? "READY" : "HOLD", color: opened >= total ? "#3ddc8f" : "#f2b33d" }
+        : { label: "VAULT DOOR", text: opened >= total ? "OPEN" : "LOCKED", color: opened >= total ? "#3ddc8f" : "#ff6464" });
+  }, [loaded, opened, board, level, total]);
+
+  /** The agent's card. Someone who comes back with lock 1 open but no saved card gets it made from their main.py. */
+  const makeCard = useCallback((f: Facts) => {
+    cardRef.current = cardFrom(f);
+    game.current?.setCard(drawCard(cardRef.current, agentId));
+    save(mainRef.current, openedRef.current);
+  }, [agentId, save]);
+
+  useEffect(() => {
+    if (loaded && boot === "ready" && level.printer && opened > 0 && !cardRef.current) python.current?.ending(mainRef.current).then((r) => makeCard(r.facts)).catch(() => {});
+  }, [loaded, boot, opened, level, makeCard]);
+
+  const showCard = useCallback(async () => {
+    const g = game.current;
+    if (!g || !films.current || !cardRef.current) return;
+    g.pause();
+    setHeld(true);
+    setPhase("card");
+    await films.current.readCard(g);
+    if (phaseRef.current === "card") go();
+  }, [go, setPhase]);
+
+  const heldRef = useRef(false);
+  heldRef.current = held;
+  const putAway = useCallback(() => {
+    if (!heldRef.current) return; // still being printed
+    if (game.current) game.current.taken = true;
+    setHeld(false);
+  }, []);
+
+  /** Lock 1 has just opened: out of the terminal, over to the printer. */
+  const printed = async () => {
+    const g = game.current;
+    if (!g || !films.current || !cardRef.current) return go();
+    setHeld(false);
+    setPhase("card");
+    cue.current = (name) => {
+      if (name === "print") void say(p.voice.hq, "card");
+      if (name === "hold") setHeld(true);
+    };
+    await films.current.printCard(g);
+    if (phaseRef.current === "card") go();
+  };
+
+  // In training a catch is a lesson: show the card, hear the warning. Kept in a ref, because the engine holds on to its listener.
+  const onCaught = useRef<(by: "guard" | "camera") => void>(() => {});
+  const times = useRef(0);
+  onCaught.current = (by) => {
+    setCaught({ by, feed: false });
+    setPhase("caught");
+    const g = game.current!;
+    if (!level.training || !films.current) return;
+    if (!cardRef.current) g.setCard(drawCard(cardFrom({}), agentId));
+    const clip = `${by}${(times.current++ % 2) + 1}` as Voice;
+    cue.current = (name) => {
+      if (name === "feed") setCaught({ by, feed: true });
+      if (name === "speak") void say(p.training[by], clip);
+    };
+    void (by === "guard" ? films.current.askedByGuard(g) : films.current.askedByCamera(g));
+  };
+  const backToDoor = () => {
+    game.current?.sound.hush();
+    game.current?.toCheckpoint();
+    go();
+  };
 
   useEffect(() => {
     // Without a captured mouse there is no "mouse let go" to pause on, so Esc and P are heard here too.
@@ -170,6 +293,13 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       if (phaseRef.current === "play" && (e.code === "Escape" || e.code === "KeyP")) {
         game.current?.pause();
         setPhase("paused");
+      } else if (e.code === "KeyI" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (phaseRef.current === "play") void showCard();
+        else if (phaseRef.current === "card") putAway();
+      } else if (phaseRef.current === "card" && (e.code === "KeyE" || e.code === "Escape")) putAway();
+      else if (phaseRef.current === "finale" && /^Digit[123]$/.test(e.code) && game.current) {
+        const cam = ["pad", "tower", "rocket"][Number(e.code.slice(5)) - 1];
+        game.current.cam = game.current.cam === cam ? "" : cam;
       }
     };
     const away = () => {
@@ -184,7 +314,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       window.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", away);
     };
-  }, [setPhase]);
+  }, [setPhase, showCard, putAway]);
 
   const check = useCallback(async (m: string) => {
     try {
@@ -199,46 +329,54 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     }
   }, [watchBoot]);
 
-  const solved = () => {
+  const solved = (facts: Facts) => {
     const n = openedRef.current + 1;
     if (lock !== n) return;
+    if (n === 1 && level.printer) {
+      makeCard(facts);
+      fresh.current = true;
+    }
     save(mainRef.current, n);
     game.current?.sound.good();
     game.current?.solve(n);
   };
 
+  /** The ending. main.py runs for real; the building, the boards and the cameras show what came out of it. */
   async function finale(c: string) {
-    setCode(c);
-    setPhase("finale");
     const g = game.current!;
-    const term = new Term(SCREEN.columns, SCREEN.lines);
-    const font = getComputedStyle(document.body).getPropertyValue("--code") || "monospace";
-    let drawn = -1;
-    let ended = false;
-    const draw = () => {
-      if (term.version !== drawn) g.onScreen((ctx) => drawTerm(ctx, term, font));
-      drawn = term.version;
-    };
-    draw();
-    g.watch(true);
-    const timer = setInterval(draw, 40);
+    const scenes = films.current!;
+    setCode(c);
+    setSaid(null);
+    setPhase("finale");
+    skipped.current = false;
+    g.cam = "";
+    let result: Ending;
     try {
-      // The finale ends with "now run pytest and enter the code": the game does that part itself.
-      await python.current!.play(mainRef.current, SCREEN, (s) => {
-        if (ended) return;
-        term.write(s);
-        if (!term.cutAt("ONE LAST STEP")) return;
-        ended = true;
-        python.current?.skip();
-      });
+      result = await python.current!.ending(mainRef.current);
     } catch (e) {
-      console.error("[game] finale", e);
+      console.error("[game] ending", e);
+      python.current?.restart();
+      if (python.current) watchBoot(python.current);
+      result = { facts: {}, picture: [], poll: [] };
     }
-    clearInterval(timer);
     if (!game.current) return; // left the page
-    term.write("\n".repeat(5)); // room for the bar at the bottom
-    draw();
-    await g.launch(); // only where there is a rocket
+    setEnding(result);
+    if (level.rocket) await liftOff(g, scenes, result);
+    else {
+      if (level.printer) makeCard(result.facts);
+      cue.current = (name, n) => {
+        if (name === "shot") setShot(n!);
+        if (name === "vault") setShot(7);
+        if (name === "sign") {
+          setShot(8);
+          void say(p.voice.hq, "vault");
+        }
+      };
+      const film = scenes.breakIn(g, result.picture, cardRef.current ?? cardFrom(result.facts), agentId);
+      if (skipped.current) g.cut(); // pressed while main.py was still running
+      await film;
+      setShot(8);
+    }
     if (!game.current) return;
     setPhase("done");
     if (log?.ok) return;
@@ -253,7 +391,63 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     }
   }
 
+  /** The poll, the countdown, the flight. Resolves in orbit. */
+  async function liftOff(g: Game, scenes: Films, { facts, poll }: Ending) {
+    const count = Math.max(3, Math.min(20, Number(facts.countdown_start) || 10));
+    const stages = Math.max(1, Math.min(6, Number(facts.full_stages) || 3));
+    const wait = async (ms: number) => {
+      for (let i = 0; i < ms && !skipped.current && game.current; i += 50) await sleep(50);
+    };
+    g.watch(true);
+    const rows = (done: number) => (i: number): BoardRow => ({ state: i < done ? "ok" : i === done ? "now" : "wait", note: i < done ? (poll[i]?.note ?? "") : "" });
+    const start = { label: "COUNTDOWN", text: `T-${count}`, color: "#f2b33d" };
+    board(rows(0), start);
+    await wait(1300);
+    for (let i = 1; i <= total; i++) {
+      board(rows(i), start);
+      if (!skipped.current) g.sound.beep();
+      await wait(620);
+    }
+    if (!skipped.current) void say(p.flight.title, "go");
+    await wait(2600);
+    for (let n = count; n > 3; n--) {
+      board(rows(total), { label: "COUNTDOWN", text: `T-${n}`, color: "#3ddc8f" });
+      if (!skipped.current) g.sound.beep();
+      await wait(720);
+    }
+    await Promise.race([g.flightReady, sleep(20000)]); // on a slow PC the board waits a little longer, instead of the rocket standing still
+    if (!game.current) return;
+    g.watch(false);
+    setSaid(null);
+    await new Promise<void>((done) => {
+      cue.current = (name, n) => {
+        const says = p.flight.events;
+        if (name === "end") return done();
+        setEvent(name === "stage" ? says.stage(n!) : (says[name as "ignition"] ?? ""));
+        if (skipped.current && name !== "orbit") return;
+        if (name === "ignition") void say(p.flight.title, "liftoff");
+        if (name === "stage") void say(p.flight.title, "stage");
+        if (name === "orbit") void say(p.flight.title, "orbit");
+      };
+      void scenes.fly(g, stages, (facts.rocket_name ?? "").trim().slice(0, 9));
+      if (skipped.current) g.skipTo(3 + scenes.FLIGHT_SKIP);
+    });
+  }
+
+  const skip = () => {
+    const g = game.current;
+    if (!g) return;
+    skipped.current = true;
+    g.sound.hush();
+    g.sound.quiet();
+    setSaid(null);
+    if (level.rocket) g.skipTo(3 + films.current!.FLIGHT_SKIP);
+    else g.cut();
+  };
+
   const startOver = () => {
+    roomRef.current = 0;
+    cardRef.current = null;
     save(mainRef.current, 0);
     location.reload();
   };
@@ -269,6 +463,16 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const toggleSound = () => {
     game.current?.sound.set(!sound);
     setSound(!sound);
+  };
+
+  const graphics = (q: Quality) => {
+    setQuality(q);
+    game.current?.setQuality(q);
+    try {
+      localStorage.setItem(QUALITY_KEY, q);
+    } catch {
+      // private window
+    }
   };
 
   const mood = alarm > 0.6 ? "spotted" : alarm > 0.05 ? "noticed" : "hidden";
@@ -313,7 +517,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
                 <div className="game-cols">
                   <ul>{p.rules.map((x) => <li key={x}><Rich text={x} /></li>)}</ul>
                   <dl aria-label={p.keysTitle}>
-                    {([["W A S D", p.keys.move], [p.mouse, p.keys.look], ["← →", p.keys.turn], ["E", p.keys.use], ["C", p.keys.crouch], ["Shift", p.keys.run], ["Esc", p.keys.pause]] as const).map(([k, v]) => (
+                    {([["W A S D", p.keys.move], [p.mouse, p.keys.look], ["← →", p.keys.turn], ["E", p.keys.use], ["C", p.keys.crouch], ["Shift", p.keys.run], ...(level.printer ? [["I", p.card.show] as const] : []), ["Esc", p.keys.pause]] as const).map(([k, v]) => (
                       <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>
                     ))}
                   </dl>
@@ -330,6 +534,14 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
               {(broken || touch) && <a className="btn" href={`/guide/${slug}`}>{t.dash.guide}</a>}
               <a className="btn" href="/dashboard">{p.leave}</a>
             </div>
+            {!broken && !touch && (
+              <div className="game-quality" role="group" aria-label={p.quality.title}>
+                <span className="muted small">{p.quality.title}</span>
+                {(["low", "medium", "high"] as const).map((q) => (
+                  <button key={q} type="button" aria-pressed={quality === q} disabled={!loaded} onClick={() => graphics(q)}>{p.quality[q]}</button>
+                ))}
+              </div>
+            )}
             {!broken && !touch && opened > 0 && (
               sure
                 ? <p className="small">{p.startOverSure} <button type="button" className="btn btn-small" onClick={startOver}>{p.startOver}</button></p>
@@ -347,14 +559,33 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
         </div>
       )}
 
-      {phase === "caught" && (
+      {phase === "caught" && !level.training && (
         <div className="game-menu caught">
           <div className="game-card small-card" role="alertdialog" aria-label={p.caughtTitle}>
             <h1>{p.caughtTitle}</h1>
             <p>{words.caughtText}</p>
-            <button type="button" className="btn btn-primary" autoFocus onClick={() => { game.current?.toCheckpoint(); go(); }}>{p.caughtGo}</button>
+            <button type="button" className="btn btn-primary" autoFocus onClick={backToDoor}>{p.caughtGo}</button>
           </div>
         </div>
+      )}
+
+      {phase === "caught" && level.training && (
+        <>
+          <div className="game-flag"><b>{p.training.badge}</b> {caught && p.training[caught.by]}</div>
+          {caught?.feed && <div className="game-feed" aria-hidden><i /><i /><i /><i /></div>}
+          <button type="button" className="btn btn-primary game-back" autoFocus onClick={backToDoor}>{p.training.back}</button>
+        </>
+      )}
+
+      {phase === "card" && held && (
+        <div className="game-held">
+          <p><Rich text={p.card.hint} /></p>
+          <button type="button" className="btn btn-primary" autoFocus onClick={putAway}>{said ? p.card.take : p.card.close}</button>
+        </div>
+      )}
+
+      {said && (phase === "card" || phase === "caught" || phase === "finale" || phase === "done") && (
+        <div className={`game-said ${phase}${level.rocket ? " rocket" : ""}`} role="status"><b>{said.who}</b> <bdi>{said.text}</bdi></div>
       )}
 
       {phase === "terminal" && (
@@ -372,13 +603,17 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
           onMain={(m) => save(m, openedRef.current)}
           onSolved={solved}
           onRunFinal={(c) => void finale(c)}
-          onClose={go}
+          onClose={() => (lock === 1 && level.printer && fresh.current ? ((fresh.current = false), void printed()) : go())}
         />
       )}
 
       {phase === "finale" && (
-        <button type="button" className="btn btn-small game-skip" onClick={() => { python.current?.skip(); game.current?.skipLaunch(); }}>{p.skip}</button>
+        <>
+          {level.rocket ? flight && <FlightDeck facts={ending?.facts ?? {}} flight={flight} event={event} /> : ending && shot >= 0 && <Replay facts={ending.facts} shot={shot} card={cardRef.current} agentId={agentId} />}
+          <button type="button" className="btn btn-small game-skip" onClick={skip}>{p.skip}</button>
+        </>
       )}
+      {phase === "done" && ending && (level.rocket ? <FlightLog facts={ending.facts} /> : <Replay facts={ending.facts} shot={8} card={cardRef.current} agentId={agentId} />)}
 
       {phase === "done" && (
         <div className="game-done" role="dialog" aria-label={p.doneTitle}>

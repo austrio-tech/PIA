@@ -1,10 +1,12 @@
-// The game's sounds, made on the spot with the browser's own synthesizer: no sound files.
+// The game's sounds, made on the spot with the browser's own synthesizer. Only the voices are files (public/game/voice).
 
 export class Sound {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private on = true;
+  private voice: HTMLAudioElement | null = null;
+  private engines: AudioNode[] = [];
 
   /** Browsers only allow sound after a click or a key press, so this is called from one. */
   wake() {
@@ -34,6 +36,7 @@ export class Sound {
 
   set(on: boolean) {
     this.on = on;
+    if (this.voice) this.voice.muted = !on;
     if (this.out && this.ctx) this.out.gain.setTargetAtTime(on ? 0.5 : 0, this.ctx.currentTime, 0.05);
   }
 
@@ -73,7 +76,53 @@ export class Sound {
   door() { this.hiss(900, 0.9, 0.35); this.tone(70, 130, 0.8, 0.25, "sawtooth"); }
   vault() { this.hiss(400, 2.2, 0.5); this.tone(40, 70, 2.2, 0.4, "sawtooth"); this.tone(900, 700, 0.12, 0.2, "square"); }
   laser() { this.tone(1400, 90, 0.7, 0.2, "sawtooth"); }
-  launch() { this.hiss(700, 7.5, 0.9); this.hiss(160, 7.5, 1); this.tone(45, 32, 7, 0.4, "sawtooth"); }
+  print() { this.tone(210, 190, 0.09, 0.09, "square"); this.hiss(2600, 0.1, 0.16); }
+  beep() { this.tone(880, 880, 0.12, 0.16, "square"); }
+  clank() { this.tone(180, 42, 0.5, 0.5, "square"); this.hiss(1800, 0.5, 0.7); }
+
+  /** The engines: a roar that grows thinner with the air, `secs` long. */
+  launch(secs: number) {
+    if (!this.ctx || !this.out || !this.noise) return;
+    const t = this.ctx.currentTime;
+    for (const [freq, vol] of [[620, 0.75], [150, 1]]) {
+      const s = this.ctx.createBufferSource();
+      const f = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      s.buffer = this.noise;
+      s.loop = true;
+      f.type = "lowpass";
+      f.frequency.setValueAtTime(freq, t);
+      f.frequency.linearRampToValueAtTime(freq * 0.35, t + secs);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 1.2);
+      g.gain.linearRampToValueAtTime(vol * 0.28, t + secs - 0.4);
+      g.gain.linearRampToValueAtTime(0.0001, t + secs);
+      s.connect(f).connect(g).connect(this.out);
+      s.start(t);
+      s.stop(t + secs + 0.1);
+      this.engines.push(g);
+    }
+  }
+  quiet() {
+    for (const n of this.engines) n.disconnect();
+    this.engines = [];
+  }
+
+  /** A recorded voice. Resolves when it has finished, at once if it can't be played: the words are on the page too. */
+  say(lang: string, clip: string): Promise<void> {
+    this.hush();
+    const a = (this.voice = new Audio(`/game/voice/${lang}/${clip}.mp3`));
+    a.muted = !this.on;
+    return new Promise((done) => {
+      a.onended = a.onerror = a.onpause = () => done();
+      a.play().catch(() => done());
+    });
+  }
+  hush() {
+    this.voice?.pause();
+    this.voice = null;
+  }
+
   good() { [523, 659, 784].forEach((f, i) => this.tone(f, f, 0.22, 0.2, "triangle", i * 0.09)); }
   bad() { this.tone(200, 140, 0.25, 0.18, "square"); }
   use() { this.tone(660, 990, 0.09, 0.12, "triangle"); }
@@ -81,6 +130,7 @@ export class Sound {
   caught() { [0, 0.22, 0.44].forEach((d) => this.tone(740, 480, 0.2, 0.25, "square", d)); }
 
   close() {
+    this.hush();
     void this.ctx?.close();
     this.ctx = null;
   }

@@ -87,3 +87,83 @@
   .game-term-body { grid-template-columns: 1fr; grid-template-rows: 1.2fr 1fr; }
   .game-code { border-right: 0; border-bottom: 1px solid var(--line); }
 }
+
+/* The card, the training scenes and the endings: a picture with a few instruments on it, never a page of text. */
+.game-flag { position: absolute; top: 20px; inset-inline-start: 24px; display: flex; align-items: center; gap: 12px; font-size: 15px; text-shadow: 0 1px 4px #000; }
+.game-flag b { padding: 4px 12px; border-radius: 6px; background: var(--amber); color: #10151b; font-size: 14px; text-shadow: none; }
+.game-flag b.rec { background: rgba(8, 12, 17, 0.8); color: var(--text); }
+.game-flag b.rec::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-inline-end: 8px; border-radius: 50%; background: var(--red); animation: game-blink 1.2s steps(2) infinite; }
+@keyframes game-blink { 50% { opacity: 0.15; } }
+.game-feed { position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.17) 0 1px, transparent 1px 3px), radial-gradient(ellipse, transparent 55%, rgba(0, 0, 0, 0.55)); }
+.game-feed i { position: absolute; width: 42px; height: 42px; border: 2px solid rgba(255, 255, 255, 0.65); }
+.game-feed i:nth-child(1) { top: 64px; left: 24px; border-right: 0; border-bottom: 0; }
+.game-feed i:nth-child(2) { top: 64px; right: 24px; border-left: 0; border-bottom: 0; }
+.game-feed i:nth-child(3) { bottom: 24px; left: 24px; border-right: 0; border-top: 0; }
+.game-feed i:nth-child(4) { bottom: 24px; right: 24px; border-left: 0; border-top: 0; }
+.game-said {
+  position: absolute; bottom: 104px; left: 50%; transform: translateX(-50%); width: max-content; max-width: min(700px, 58vw); padding: 12px 20px;
+  border-radius: 10px; background: rgba(6, 9, 13, 0.84); font-size: 18px; line-height: 1.5; text-align: center;
+}
+.game-said b { color: var(--amber); }
+.game-said.finale { bottom: 116px; }
+.game-said.finale.rocket { top: 18px; bottom: auto; }
+.game-said.done { bottom: 92px; }
+.game-back { position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%); }
+.game-held { position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 8px; text-align: center; text-shadow: 0 1px 4px #000; }
+.game-held p { margin: 0; }
+.game-said.card { bottom: 128px; font-size: 16.5px; }
+.game-num { unicode-bidi: isolate; font-family: var(--code); font-variant-numeric: tabular-nums; }
+
+.game-line {
+  position: absolute; bottom: 64px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 18px; padding: 13px 24px; white-space: nowrap;
+  border-radius: 10px; background: rgba(6, 9, 13, 0.84); border: 1px solid var(--line-2); font-size: 18px; animation: game-in 0.3s ease-out;
+}
+.game-line strong { display: inline-flex; align-items: center; gap: 12px; font-size: 21px; color: var(--green); }
+@keyframes game-in { from { opacity: 0; translate: 0 10px; } }
+.game-steps { position: absolute; bottom: 36px; left: 50%; transform: translateX(-50%); display: flex; gap: 7px; margin: 0; padding: 0; list-style: none; }
+.game-steps li { width: 26px; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.25); }
+.game-steps li.ok { background: var(--green); }
+.game-steps li.now { background: var(--amber); }
+.game-drain { display: inline-block; width: 150px; height: 11px; border-radius: 6px; background: rgba(255, 255, 255, 0.13); overflow: hidden; }
+.game-drain span { display: block; height: 100%; background: var(--red); animation: game-drain 1.7s 0.6s ease-in both; }
+@keyframes game-drain { to { width: 0; } }
+.game-keys { display: inline-flex; gap: 6px; }
+.game-keys span { padding: 3px 11px; border-radius: 6px; background: #12303a; font-family: var(--code); animation: game-key 0.16s both; }
+@keyframes game-key { from { opacity: 0; scale: 1.5; } }
+.game-wire { display: inline-block; width: 26px; height: 6px; border-radius: 3px; vertical-align: middle; }
+.game-wire.red { background: #ff4646; }
+.game-wire.blue { background: #3f8cff; }
+.game-diploma { position: absolute; bottom: 96px; inset-inline-end: 28px; width: min(230px, 18vw); rotate: 2.5deg; animation: game-in 0.6s ease-out; }
+.game-diploma img { display: block; width: 100%; border-radius: 14px; box-shadow: 0 14px 44px #000; }
+
+.game-deck {
+  position: absolute; top: 20px; inset-inline-end: 20px; width: 264px; display: grid; gap: 13px; padding: 17px 19px; border-radius: 12px;
+  background: rgba(6, 10, 15, 0.8); border: 1px solid var(--line-2); font-size: 14px;
+}
+.game-clock { display: flex; align-items: baseline; justify-content: space-between; color: var(--muted); }
+.game-clock .game-num { font-size: 31px; font-weight: 700; color: var(--green); }
+.game-gauge { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; color: var(--muted); }
+.game-gauge strong { color: var(--text); font-size: 16px; }
+.game-bar { grid-column: 1 / -1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.13); overflow: hidden; }
+.game-bar span { display: block; height: 100%; background: var(--cyan); }
+.game-bar.low span { background: var(--amber); }
+.game-deck svg { width: 100%; direction: ltr; }
+.game-deck polyline { fill: none; stroke: rgba(255, 255, 255, 0.35); stroke-width: 1.6; stroke-dasharray: 4 4; }
+.game-deck circle { fill: var(--amber); }
+.game-deck dl { margin: 0; display: grid; gap: 7px; }
+.game-deck dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.game-deck dt { color: var(--muted); }
+.game-deck dd { margin: 0; font-weight: 600; }
+.game-cams { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); margin: 0; text-shadow: 0 1px 3px #000; }
+.game-log { width: 330px; font-size: 15.5px; }
+.game-log h2 { margin: 0; font-size: 21px; }
+.game-log small { color: var(--cyan); font-weight: 400; }
+.game-log .good { padding-top: 9px; border-top: 1px solid var(--line-2); color: var(--green); }
+.game-log .good dt { color: inherit; }
+
+.game-quality { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+.game-quality span { margin-inline-end: 6px; }
+.game-quality button { padding: 4px 13px; border-radius: 7px; border: 1px solid var(--line-2); background: none; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer; }
+.game-quality button[aria-pressed="true"] { border-color: var(--amber); color: var(--text); background: var(--panel-2); }
+@media (max-height: 620px) { .game-deck svg { display: none; } }
+@media (prefers-reduced-motion: reduce) { .game-flag b.rec::before, .game-line { animation: none; } }

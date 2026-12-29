@@ -1,12 +1,15 @@
-// The page's side of public/game/python-worker.mjs: start Python, check main.py with the mission's own tests, play it.
+// The page's side of public/game/python-worker.mjs: start Python, check main.py with the mission's own tests, and run it for the ending.
 
 export type TestResult = { name: string; outcome: "passed" | "failed" | "skipped"; message: string };
-export type CheckResult = { tests: TestResult[]; printed: string; stopped: boolean; code: string | null };
+export type CheckResult = { tests: TestResult[]; printed: string; stopped: boolean; code: string | null; facts: Facts };
+/** The student's own values, by name, as text. They never leave the browser. */
+export type Facts = Record<string, string>;
+export type Ending = { facts: Facts; picture: string[]; poll: { name: string; go: boolean; note: string }[] };
 
 const CHECK_LIMIT_S = 10; // a whole test run, before Python is interrupted
 const GRACE_MS = 3000; // after that, the worker is thrown away and started again
 
-type Waiting = { id: number; resolve: (r: CheckResult | null) => void; reject: (e: Error) => void };
+type Waiting = { id: number; resolve: (r: unknown) => void; reject: (e: Error) => void };
 
 export class PythonRunner {
   private worker: Worker | null = null;
@@ -15,7 +18,6 @@ export class PythonRunner {
   private cap: ReturnType<typeof setTimeout> | undefined; // the whole run
   private waiting: Waiting | null = null;
   private nextId = 1;
-  private onText: ((s: string) => void) | null = null;
   ready: Promise<void> = Promise.resolve();
 
   private files: Record<string, string>;
@@ -34,7 +36,6 @@ export class PythonRunner {
     this.ready = new Promise((resolve, reject) => {
       worker.onmessage = ({ data: m }) => {
         if (m.type === "ready") resolve();
-        else if (m.type === "text") this.onText?.(m.text);
         else if (m.type === "limit") this.stopAfter(m.seconds);
         else if (m.type === "done") this.settle(m.id, (w) => w.resolve(m.result));
         else if (m.type === "fatal") {
@@ -76,7 +77,7 @@ export class PythonRunner {
     this.cap = setTimeout(() => {
       if (!w || this.waiting !== w) return;
       this.restart();
-      w.resolve({ tests: [], printed: "", stopped: true, code: null });
+      w.resolve({ tests: [], printed: "", stopped: true, code: null, facts: {} } satisfies CheckResult);
     }, this.flag ? GRACE_MS : 0);
   }
 
@@ -87,36 +88,26 @@ export class PythonRunner {
     this.start();
   }
 
-  private async ask(m: { type: "check" | "play"; main: string; columns?: number; lines?: number }) {
+  private async ask<T>(m: { type: "check" | "ending"; main: string }): Promise<T> {
     await this.ready;
     if (this.waiting) throw new Error("busy");
     const id = this.nextId++;
-    const answer = new Promise<CheckResult | null>((resolve, reject) => (this.waiting = { id, resolve, reject }));
+    const answer = new Promise<T>((resolve, reject) => (this.waiting = { id, resolve: resolve as (r: unknown) => void, reject }));
     this.worker!.postMessage({ ...m, id });
     return answer;
   }
 
-  async check(main: string): Promise<CheckResult> {
-    const answer = this.ask({ type: "check", main });
+  /** The mission's own tests on this main.py. */
+  check = (main: string) => this.run<CheckResult>("check", main);
+  /** Runs `python main.py` and says what came out of it. */
+  ending = (main: string) => this.run<Ending>("ending", main);
+
+  private async run<T>(type: "check" | "ending", main: string): Promise<T> {
+    const answer = this.ask<T>({ type, main });
     await this.ready;
     clearTimeout(this.cap);
     if (this.waiting) this.cap = setTimeout(() => this.interrupt(), CHECK_LIMIT_S * 1000);
-    return (await answer)!;
-  }
-
-  /** Runs main.py as the student would, sending every piece of output to `onText` as it appears. */
-  async play(main: string, size: { columns: number; lines: number }, onText: (s: string) => void) {
-    this.onText = onText;
-    try {
-      await this.ask({ type: "play", main, ...size });
-    } finally {
-      this.onText = null;
-    }
-  }
-
-  /** Cuts a running play() short. */
-  skip() {
-    if (this.waiting) this.interrupt();
+    return answer;
   }
 
   dispose() {

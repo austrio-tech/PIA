@@ -57,7 +57,7 @@ const PAGES = [
   "app/reset/page.tsx", "app/dashboard/page.tsx", "app/account/page.tsx", "app/agents/page.tsx",
   "app/agents/[agentId]/page.tsx", "app/guide/[slug]/page.tsx", "app/handler/page.tsx", "components/AuthForms.tsx",
   "components/DebriefForm.tsx", "components/BadgeDownload.tsx", "components/HandlerChat.tsx",
-  "app/play/[slug]/page.tsx", "components/game/PlayMission.tsx", "components/game/Terminal.tsx", "components/game/CodeEditor.tsx",
+  "app/play/[slug]/page.tsx", "components/game/PlayMission.tsx", "components/game/Dashboards.tsx", "components/game/Terminal.tsx", "components/game/CodeEditor.tsx",
 ];
 const ALLOWED = /^(PIA|English|404|Ctrl \+ Enter)$|test_main\.py|PIA DEBRIEF|MISSION 01 COMPLETE|DEBRIEF CODE is|K7QM|PASSED|\$ python/;
 for (const page of PAGES) {

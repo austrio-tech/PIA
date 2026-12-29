@@ -10,6 +10,7 @@ export const CELL = 2;
 export type Spot = { x: number; z: number };
 export type Dir = "n" | "s" | "e" | "w";
 export type Terminal = Spot & { lock: number; face: Dir }; // face: the side the agent stands on
+// A round starts at path[0], also after a catch. Start and direction were picked with _instructor/game_lab/play_test/search.mjs, so that leaving the door soon mostly works.
 export type Guard = { path: Spot[]; speed?: number; leavesAfter?: number; leavesTo?: Spot };
 export type Camera = Spot & { yaw: number; sweep: number; offAfter?: number };
 export type DoorKind = "slide" | "laser" | "vault" | "blast";
@@ -20,9 +21,11 @@ export type Level = {
   signs: { lock: string; done: string; console: string }; // on the terminals
   look?: { wall: string; panel: string; stripe: string; uniforms: number[] };
   rocket?: Record<number, RocketPart>; // lock -> part; needs a silo (o) on the map
+  training?: boolean; // caught = show your card and get a warning
+  printer?: Spot & { face: Dir }; // prints the agent card when lock 1 opens
   map: string[];
   start: Spot & { yaw: number };
-  checkpoints: (Spot & { yaw: number })[]; // [n]: where to come back to once n locks are open
+  checkpoints: (Spot & { yaw: number })[]; // [n]: just inside room n, behind door n. Caught in a room = back here
   terminals: Terminal[];
   final: Terminal; // lock: 0. Runs main.py on the big screen
   screen: Spot & { face: Dir; width: number; height: number };
@@ -39,6 +42,8 @@ const N = 0, W = Math.PI / 2, S = Math.PI, E = -Math.PI / 2;
 const VAULT: Level = {
   slug: "01_variables_and_data_types",
   signs: { lock: "LOCK", done: "OPEN", console: "MAIN CONSOLE" },
+  training: true,
+  printer: { x: 6, z: 15, face: "s" },
   map: [
     "############################",
     "#.................#........#",
@@ -88,15 +93,15 @@ const VAULT: Level = {
   doors: { 1: "slide", 2: "laser", 3: "slide", 4: "slide", 5: "slide", 6: "slide", 7: "vault" },
   // Everyone starts where the room can be crossed some 2 to 12 seconds after the agent arrives: time to look first.
   guards: [
-    { path: [{ x: 14, z: 20 }, { x: 14, z: 17 }, { x: 17, z: 17 }, { x: 17, z: 20 }] },
-    { path: [{ x: 26, z: 8 }, { x: 20, z: 8 }, { x: 20, z: 10 }, { x: 26, z: 10 }] },
-    { path: [{ x: 15, z: 8 }, { x: 15, z: 13 }, { x: 11, z: 13 }, { x: 11, z: 8 }] },
+    { path: [{ x: 14, z: 17 }, { x: 14, z: 20 }, { x: 17, z: 20 }, { x: 17, z: 17 }] },
+    { path: [{ x: 20, z: 10 }, { x: 20, z: 8 }, { x: 26, z: 8 }, { x: 26, z: 10 }] },
+    { path: [{ x: 11, z: 8 }, { x: 11, z: 13 }, { x: 15, z: 13 }, { x: 15, z: 8 }] },
     { path: [{ x: 2, z: 10 }, { x: 2, z: 8 }, { x: 7, z: 8 }, { x: 7, z: 10 }], leavesAfter: 6, leavesTo: { x: 10, z: 11 } },
-    { path: [{ x: 5, z: 6 }, { x: 10, z: 6 }, { x: 10, z: 1 }, { x: 5, z: 1 }] },
+    { path: [{ x: 10, z: 6 }, { x: 10, z: 1 }, { x: 5, z: 1 }, { x: 5, z: 6 }] },
     { path: [{ x: 14, z: 1 }, { x: 14, z: 5 }, { x: 17, z: 5 }, { x: 17, z: 1 }], speed: 1.05 },
   ],
   cameras: [
-    { x: 19, z: 15, yaw: S + 0.95, sweep: 0.5 }, // looks south-east over the crates
+    { x: 19, z: 15, yaw: S + 0.95, sweep: 0.5, offAfter: 3 }, // looks south-east over the crates, until lock 3 is open
     { x: 1, z: 1, yaw: S + 0.75, sweep: 0.55 }, // looks south-east down the hall
   ],
   lamps: [
@@ -166,12 +171,12 @@ const LAUNCH: Level = {
   screen: { x: 1, z: 10, face: "e", width: 7.2, height: 3.1 },
   doors: { 1: "slide", 2: "blast", 3: "slide", 4: "blast", 5: "laser", 6: "slide", 7: "blast" },
   guards: [
-    { path: [{ x: 11, z: 19 }, { x: 11, z: 15 }, { x: 16, z: 15 }, { x: 16, z: 19 }] },
+    { path: [{ x: 16, z: 19 }, { x: 16, z: 15 }, { x: 11, z: 15 }, { x: 11, z: 19 }] },
     { path: [{ x: 21, z: 20 }, { x: 25, z: 20 }, { x: 25, z: 17 }, { x: 21, z: 17 }], leavesAfter: 3, leavesTo: { x: 26, z: 15 } },
-    { path: [{ x: 20, z: 12 }, { x: 25, z: 12 }, { x: 25, z: 8 }, { x: 20, z: 8 }] },
-    { path: [{ x: 25, z: 1 }, { x: 25, z: 3 }, { x: 21, z: 3 }, { x: 21, z: 1 }] },
-    { path: [{ x: 16, z: 6 }, { x: 16, z: 1 }, { x: 11, z: 1 }, { x: 11, z: 6 }] },
-    { path: [{ x: 3, z: 5 }, { x: 7, z: 5 }, { x: 7, z: 1 }, { x: 3, z: 1 }], speed: 1.1 },
+    { path: [{ x: 20, z: 8 }, { x: 25, z: 8 }, { x: 25, z: 12 }, { x: 20, z: 12 }] },
+    { path: [{ x: 21, z: 3 }, { x: 21, z: 1 }, { x: 25, z: 1 }, { x: 25, z: 3 }] },
+    { path: [{ x: 16, z: 6 }, { x: 11, z: 6 }, { x: 11, z: 1 }, { x: 16, z: 1 }] },
+    { path: [{ x: 7, z: 1 }, { x: 3, z: 1 }, { x: 3, z: 5 }, { x: 7, z: 5 }], speed: 1.1 },
   ],
   cameras: [{ x: 10, z: 1, yaw: S + 0.75, sweep: 0.5, offAfter: 6 }], // the alarms go quiet with station 6
   lamps: [

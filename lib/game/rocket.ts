@@ -2,10 +2,21 @@
 
 import * as THREE from "three";
 import type { RocketPart } from "./levels.ts";
-import { glow } from "./textures.ts";
+import { smoke } from "./textures.ts";
 
-export const FLIGHT = 7.5; // seconds from ignition to out of sight
-const IGNITION = 1.6;
+export const IGNITION = 1.8; // seconds of fire before it moves
+export const CLIMB = 27; // seconds from lift-off to orbit
+export const ORBIT = 8; // seconds in orbit before the flight log
+const HULL = [0.95, 9.05]; // from, to
+
+/** Where the flight is, t seconds after ignition. The same curves as the mission's own flight. */
+export function flightAt(t: number, stages: number) {
+  const share = Math.max(0, Math.min(1, (t - IGNITION) / CLIMB));
+  return {
+    share, seconds: Math.round(share * 510), altitude: 408 * share ** 1.6, speed: Math.round(27600 * share ** 1.5), fuel: 1 - share,
+    dropped: Math.min(stages - 1, Math.floor(share * stages + 1e-6)),
+  };
+}
 
 type Piece = { real: THREE.Group; ghost: THREE.Group; k: number; on: boolean };
 
@@ -18,13 +29,18 @@ export class Rocket {
   private smoke: THREE.Sprite[] = [];
   private ghostLine = new THREE.LineBasicMaterial({ color: 0x7fe0ff, transparent: true, opacity: 0.9, fog: false, toneMapped: false });
   private base: number;
+  private sections: THREE.Group[] = [];
+  private away: { g: THREE.Group; t: number; spin: number }[] = [];
+  private stages = 3;
+  private last = 0;
+  readonly paint: THREE.MeshPhysicalMaterial;
 
   constructor(x: number, y: number, z: number, scene: THREE.Scene, solved: RocketPart[]) {
     this.base = y;
     this.root.position.set(x, y, z);
     scene.add(this.root);
     const std = (color: number, roughness = 0.45, metalness = 0.25) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
-    const white = std(0xe9edf0), dark = std(0x23282e, 0.6), steel = std(0x9aa6b3, 0.35, 0.8), red = std(0xd5402b), orange = std(0xe07a2c);
+    const white = (this.paint = new THREE.MeshPhysicalMaterial({ color: 0xc4c9ce, roughness: 0.42, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0.08 })), dark = std(0x23282e, 0.6), steel = std(0x9aa6b3, 0.35, 0.8), red = std(0xd5402b), orange = std(0xe07a2c);
     const lit = (color: number) => new THREE.MeshBasicMaterial({ color });
     const tube = (top: number, bottom: number, h: number, open = false) => new THREE.CylinderGeometry(top, bottom, h, 40, 1, open);
 
@@ -128,9 +144,10 @@ export class Rocket {
     this.flame.visible = false;
     this.root.add(this.flame);
     this.fire.position.y = -1.5;
+    this.fire.visible = false; // even a light at zero costs time in every pixel
     this.root.add(this.fire);
-    const puff = glow();
-    for (let i = 0; i < 46; i++) {
+    const puff = smoke();
+    for (let i = 0; i < 90; i++) {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xc9b8a8, transparent: true, opacity: 0, depthWrite: false, fog: false }));
       s.visible = false;
       scene.add(s);
@@ -155,8 +172,60 @@ export class Rocket {
     this.pieces.get(name)!.on = true;
   }
 
-  /** The name, from top to bottom, on all four sides. */
-  name(text: string) {
+  get lights() {
+    return this.fire.visible;
+  }
+
+  /** The engines' light. */
+  lit(on: boolean) {
+    this.fire.visible = on;
+  }
+
+  /** Before the flight: the hull as separate stages, as many as the student counted. */
+  split(stages: number) {
+    this.stages = Math.max(1, Math.min(6, stages));
+    this.lit(true);
+    const hull = this.pieces.get("stages")!.real;
+    const engine = hull.children.slice(6); // the skirt and the three nozzles
+    for (const m of hull.children.slice(0, 6)) {
+      m.removeFromParent();
+      (m as THREE.Mesh).geometry.dispose();
+    }
+    const h = (HULL[1] - HULL[0]) / this.stages;
+    const dark = new THREE.MeshStandardMaterial({ color: 0x23282e, roughness: 0.6 });
+    const orange = new THREE.MeshStandardMaterial({ color: 0xe07a2c, roughness: 0.45, metalness: 0.25 });
+    const steel = new THREE.MeshStandardMaterial({ color: 0x9aa6b3, roughness: 0.3, metalness: 0.85, side: THREE.DoubleSide });
+    for (let i = 0; i < this.stages; i++) {
+      const g = new THREE.Group();
+      const add = (geo: THREE.BufferGeometry, m: THREE.Material, y: number) => {
+        const mesh = new THREE.Mesh(geo, m);
+        mesh.position.y = HULL[0] + h * i + y;
+        g.add(mesh);
+      };
+      add(new THREE.CylinderGeometry(1.05, 1.05, h - 0.02, 40), this.paint, h / 2);
+      add(new THREE.CylinderGeometry(1.065, 1.065, 0.24, 40, 1, true), i % 2 ? orange : dark, 0.14);
+      if (i) add(new THREE.CylinderGeometry(0.28, 0.62, 0.75, 28, 1, true), steel, -0.36); // this stage's own engine, seen once the one below is gone
+      this.root.add(g);
+      this.sections.push(g);
+    }
+    for (const p of [...engine, ...this.pieces.get("fins")!.real.children]) this.sections[0].add(p);
+    this.pieces.get("fuel")!.real.visible = false; // inside the hull
+  }
+
+  /** The point on the hull where the camera is bolted on, and where it looks: down along the rocket. */
+  mount(from: THREE.Vector3, to: THREE.Vector3) {
+    this.root.updateMatrixWorld();
+    this.root.localToWorld(from.set(2.1, 10.6, 1.5));
+    this.root.localToWorld(to.set(0.35, -6, 0.1));
+  }
+
+  get centre() {
+    this.root.updateMatrixWorld();
+    return this.root.localToWorld(new THREE.Vector3(0, 8, 0));
+  }
+
+  /** The name, from top to bottom, on all four sides. `room`: how much of the hull it may cover. */
+  name(text: string, room = Infinity) {
     for (const m of this.names) {
       m.removeFromParent();
       m.geometry.dispose();
@@ -182,9 +251,9 @@ export class Rocket {
     });
     const map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
-    const h = letters.length * 0.72;
+    const h = Math.min(room, letters.length * 0.72);
     for (let i = 0; i < 4; i++) {
-      const arc = 0.72;
+      const arc = 0.72 * Math.min(1, (h / letters.length / 0.72) * 1.3);
       const mesh = new THREE.Mesh(
         new THREE.CylinderGeometry(1.11, 1.11, h, 12, 1, true, (i * Math.PI) / 2 - arc / 2, arc),
         new THREE.MeshBasicMaterial({ map, transparent: true }),
@@ -208,38 +277,64 @@ export class Rocket {
     return busy;
   }
 
-  /** The flight, t seconds after ignition. */
-  fly(t: number) {
+  /** The flight, t seconds after ignition. Returns the number of the stage that has just come loose, or 0. */
+  fly(t: number): number {
+    const dt = Math.max(0, Math.min(0.1, t - this.last));
+    this.last = t;
+    this.pieces.get("fuel")!.real.visible = false; // inside the hull
     const up = Math.max(0, t - IGNITION);
-    const rise = 0.75 * up * up + 0.12 * up ** 3;
-    const shake = t < IGNITION + 1 ? 0.02 : 0.008;
+    const rise = 0.62 * up * up; // metres in the game: 450 at the end
+    const shake = t < IGNITION + 1 ? 0.03 : 0.01;
     this.root.position.y = this.base + rise;
     this.root.position.x += (Math.random() - 0.5) * shake - (this.root.position.x - this.home.x) * 0.2;
-    this.flame.visible = t > 0.3;
-    const power = Math.min(1, t / IGNITION);
-    this.flame.scale.set(1, power * (0.85 + Math.random() * 0.3), 1);
-    this.fire.intensity = 150 * power * (0.8 + Math.random() * 0.4);
+    // Leans over towards the horizon, like every rocket on its way to orbit.
+    const lean = Math.max(0, Math.min(1, (up - 6) / (CLIMB - 6)));
+    this.root.rotation.z = -1.35 * lean * lean * (3 - 2 * lean);
+    this.root.rotation.y = up * 0.02;
+    const { dropped } = flightAt(t, this.stages);
+    let loose = 0;
+    if (dropped > this.away.length) {
+      const g = this.sections[this.away.length];
+      this.away.push({ g, t: 0, spin: this.away.length % 2 ? 0.35 : -0.35 });
+      loose = this.away.length;
+    }
+    for (const a of this.away) {
+      a.t += dt;
+      a.g.position.y = -1.4 * a.t - 2.6 * a.t * a.t;
+      a.g.position.x = a.spin * a.t * 0.8;
+      a.g.rotation.z = a.spin * a.t * 0.22;
+      a.g.visible = a.t < 6;
+    }
+    const burning = up < CLIMB;
+    this.flame.visible = t > 0.3 && burning;
+    const power = Math.min(1, t / IGNITION) * (loose || this.away.at(-1)?.t! < 0.5 ? 0.15 : 1);
+    this.flame.position.y = this.away.length ? HULL[0] + ((HULL[1] - HULL[0]) / this.stages) * this.away.length - 0.7 : 0;
+    const thin = 1 + 0.9 * (up / CLIMB); // less air, wider flame
+    this.flame.scale.set(thin, power * (0.85 + Math.random() * 0.3), thin);
+    this.fire.position.y = this.flame.position.y - 1.5;
+    this.fire.intensity = burning ? 150 * power * (0.8 + Math.random() * 0.4) : 0;
     this.smoke.forEach((s, i) => {
-      const age = t - 0.4 - i * 0.07;
-      s.visible = age > 0;
-      if (age <= 0) return;
+      const age = t - 0.4 - i * 0.05;
+      s.visible = age > 0 && age < 11;
+      if (!s.visible) return;
       const a = i * 2.4;
-      const far = 1.2 + age * (0.7 + (i % 5) * 0.25);
-      s.position.set(this.home.x + Math.cos(a) * far, this.base - 0.6 + age * (0.55 + (i % 4) * 0.3), this.home.z + Math.sin(a) * far);
-      s.scale.setScalar(1.6 + age * 1.3);
-      (s.material as THREE.SpriteMaterial).opacity = Math.max(0, 0.42 - age * 0.05);
+      const out = 1.2 + age * (0.8 + (i % 5) * 0.3);
+      const high = this.base - 0.6 + age * (1 + (i % 4) * 0.55);
+      const wide = high > 13 ? 1 + (high - 13) * 0.35 : 1; // it spreads once it is out of the silo
+      s.position.set(this.home.x + Math.cos(a) * out * wide, Math.min(high, 17), this.home.z + Math.sin(a) * out * wide);
+      s.scale.setScalar((2.2 + age * 1.7) * Math.min(2, wide));
+      const m = s.material as THREE.SpriteMaterial;
+      m.rotation = a + age * 0.12;
+      m.opacity = Math.max(0, 0.42 * Math.min(1, age * 2) - age * 0.039);
+      m.color.setRGB(0.78 + Math.max(0, 0.7 - age * 0.3), 0.7 + Math.max(0, 0.25 - age * 0.12), 0.64); // lit by the fire at first
     });
+    return loose;
   }
 
   private get home() {
     return (this.spot ??= { x: this.root.position.x, z: this.root.position.z });
   }
   private spot?: { x: number; z: number };
-
-  gone() {
-    this.root.visible = false;
-    for (const s of this.smoke) s.visible = false;
-  }
 }
 
 function clockFace() {

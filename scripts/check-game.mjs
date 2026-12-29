@@ -5,7 +5,7 @@
 
 import { allLevels, CELL } from "../lib/game/levels.ts";
 import { partsOf } from "../lib/game/mainFile.ts";
-import { mid, standAt, World } from "../lib/game/world.ts";
+import { cellOf, mid, standAt, World } from "../lib/game/world.ts";
 
 let passes = 0;
 let failures = 0;
@@ -24,6 +24,27 @@ for (const level of allLevels()) {
   check(doors.join() === level.terminals.map((t) => t.lock).join(), `${name}: one door and one terminal per lock`);
   check(level.checkpoints.length === level.terminals.length + 1, `${name}: a checkpoint for every door`);
   check(doors.every((d) => level.doors[d]), `${name}: every door has a kind`);
+  const rooms = new World(level);
+  level.checkpoints.forEach((c, i) => check(rooms.room(c.x, c.z) === i, `${name}: checkpoint ${i} is in a room of its own`));
+  [...level.terminals, level.final].forEach((t, i) => check(rooms.room(standAt(t).x, standAt(t).z) === i, `${name}: terminal ${t.lock || "final"} is in room ${i}`));
+  check(level.map.every((row, z) => [...row].every((c, x) => /[#\do]/.test(c) || rooms.room(x, z) !== null)), `${name}: every square belongs to a room`);
+  if (level.printer) check(rooms.solid(level.printer.x, level.printer.z) && rooms.room(standAt(level.printer).x, standAt(level.printer).z) === 0, `${name}: the printer stands in room 0`);
+  // Light never gets into the next room: no ray from any square of a room may come out in another one through a closed building.
+  let leaks = 0;
+  level.map.forEach((row, z) => [...row].forEach((_, x) => {
+    const from = rooms.room(x, z);
+    if (from === null) return;
+    for (let a = 0; a < 48; a++) {
+      const [dx, dz] = [Math.cos((a * Math.PI) / 24), Math.sin((a * Math.PI) / 24)];
+      const d = rooms.reach(mid(x) + 0.31, mid(z) - 0.27, dx, dz, 14);
+      for (let m = 0; m < d - 0.01; m += 0.25) {
+        const at = rooms.room(cellOf(mid(x) + 0.31 + dx * m), cellOf(mid(z) - 0.27 + dz * m));
+        const door = Object.values(level.doors).includes("laser") && at !== null && at !== from; // a laser door lets light through
+        if (door && !level.map.some((r, dzz) => [...r].some((c, dxx) => /\d/.test(c) && level.doors[c] === "laser" && Math.min(from, at) === Number(c) - 1 && Math.max(from, at) === Number(c)))) leaks++;
+      }
+    }
+  }));
+  check(leaks === 0, `${name}: torchlight stays in its room (${leaks} leaks)`);
   for (let opened = 0; opened <= level.terminals.length; opened++) {
     const world = new World(level, opened);
     const from = level.checkpoints[opened];

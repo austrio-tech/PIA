@@ -88,6 +88,19 @@ class _Watch:
             self.tests.append({"name": report.nodeid.split("::")[-1], "outcome": report.outcome, "message": text})
 
 
+def _plain(names):
+    """The student's own values, as text, for their card and the dashboards."""
+    out = {}
+    for name, value in names.items():
+        if name.startswith("_") or not isinstance(value, (bool, int, float, complex, str)):
+            continue
+        try:
+            out[name] = str(value)[:60]
+        except ValueError:  # a number with thousands of digits
+            pass
+    return out
+
+
 def check(main):
     """What `python -m pytest -v` says, test by test, plus anything the student's own print() calls showed."""
     import pytest
@@ -95,11 +108,11 @@ def check(main):
     _save(main)
     _fresh()
     os.environ.update(VAULT_FAST="1", NO_COLOR="1")
-    said, report, watch, stopped = io.StringIO(), io.StringIO(), _Watch(), False
+    said, report, watch, stopped, facts = io.StringIO(), io.StringIO(), _Watch(), False, {}
     try:
         with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
             try:
-                runpy.run_path("main.py", run_name="main")
+                facts = _plain(runpy.run_path("main.py", run_name="main"))
             except (Exception, SystemExit):
                 pass  # test_00 explains it kindly
         with contextlib.redirect_stdout(report), contextlib.redirect_stderr(report):
@@ -111,21 +124,29 @@ def check(main):
     _fresh()
     code = re.search(r"^\s{8}([A-Z2-7]{4}-[A-Z2-7]{4})\s*$", report.getvalue(), re.M)
     return json.dumps({
-        "tests": watch.tests, "printed": said.getvalue()[:4000], "stopped": stopped, "code": code and code[1],
+        "tests": watch.tests, "printed": said.getvalue()[:4000], "stopped": stopped, "code": code and code[1], "facts": facts,
     })
 
 
-def play(main, columns, lines):
-    """`python main.py`, live: colours, pauses and all."""
+def ending(main):
+    """`python main.py`, for real. The game shows the result as film and dashboards, so what it needs is the student's
+    values and what the mission's own engine makes of them: the unsealed picture, or what every station says."""
     _save(main)
     _fresh()
-    for name in ("VAULT_FAST", "NO_COLOR"):
-        os.environ.pop(name, None)
-    os.environ.update(COLUMNS=str(columns), LINES=str(lines), TERM="xterm-256color")
+    os.environ.update(VAULT_FAST="1", NO_COLOR="1")
+    out = {"facts": {}, "picture": [], "poll": []}
     try:
-        runpy.run_path("main.py", run_name="__main__")
-    except (KeyboardInterrupt, SystemExit):
+        with contextlib.redirect_stdout(io.StringIO()):
+            names = runpy.run_path("main.py", run_name="__main__")
+            out["facts"] = _plain(names)
+            engine = importlib.import_module("mission_control")
+            if hasattr(engine, "decode"):
+                locks, screen = engine.decode(names)
+                out["picture"] = [text for text, clear in screen] if all(locks) else []
+            if hasattr(engine, "poll"):
+                out["poll"] = [{"name": code, "go": state == "GO", "note": short} for code, state, short, _ in engine.poll(names)]
+    except (Exception, KeyboardInterrupt, SystemExit):
         pass
     finally:
-        sys.stdout.flush()
         _fresh()
+    return json.dumps(out)

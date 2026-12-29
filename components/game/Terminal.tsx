@@ -8,7 +8,7 @@ import { Markdown, Rich } from "@/components/Markdown.tsx";
 import { useI18n } from "@/components/LangProvider.tsx";
 import { dirOf, type Lang } from "@/lib/i18n/index.ts";
 import { partsOf, toolkitOf } from "@/lib/game/mainFile.ts";
-import type { CheckResult } from "@/lib/game/python.ts";
+import type { CheckResult, Facts } from "@/lib/game/python.ts";
 
 const CodeEditor = dynamic(() => import("./CodeEditor.tsx"), { ssr: false });
 
@@ -33,7 +33,7 @@ export function Terminal({ slug, lock, main, blank, solved, starting, guide, gui
   guideLang: Lang;
   check: (main: string) => Promise<CheckResult>;
   onMain: (main: string) => void;
-  onSolved: () => void;
+  onSolved: (facts: Facts) => void;
   onRunFinal: (code: string) => void;
   onClose: () => void;
 }) {
@@ -84,7 +84,7 @@ export function Terminal({ slug, lock, main, blank, solved, starting, guide, gui
       setResult(r);
       const mine = r.tests.filter((x) => x.name.startsWith(CRASH) || lockOf(x.name) === lock);
       if (lock && !r.stopped && mine.length > 1 && mine.every((x) => x.outcome === "passed")) {
-        if (!open) onSolved();
+        if (!open) onSolved(r.facts);
         setOpen(true);
       } else if (!lock && r.code) onRunFinal(r.code);
     } catch {

@@ -1,0 +1,6 @@
+Photoscanned surfaces from Poly Haven (https://polyhaven.com), licence CC0. Shrunk and turned to grey for the game.
+
+wall-*   https://polyhaven.com/a/painted_plaster_wall
+floor-*  https://polyhaven.com/a/concrete_floor_worn_001
+steel-*  https://polyhaven.com/a/blue_metal_plate
+wood-*   https://polyhaven.com/a/wood_planks

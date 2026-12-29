@@ -1,0 +1,12 @@
+The voices in this folder are computer-made. No real person was recorded or imitated.
+Both sets were given radio and loudspeaker effects with ffmpeg afterwards.
+
+en/  Made with Kokoro-82M v0.19 (voices bf_emma, am_adam, am_michael, bm_lewis and bm_george), run with sherpa-onnx.
+     Licence of the model: Apache-2.0. Free for any use, ads and fees included.
+     https://huggingface.co/hexgrad/Kokoro-82M
+     https://www.apache.org/licenses/LICENSE-2.0
+
+ar/  Made with OmniVoice.
+     Licence of the model's weights: CC-BY-NC (non-commercial use only).
+     https://huggingface.co/k2-fsa/OmniVoice
+     Replace these clips before the site has ads or fees.

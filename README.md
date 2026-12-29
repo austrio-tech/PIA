@@ -98,19 +98,41 @@ moving to the next group when one is busy; and a memory of the last 3 questions 
 
 Missions with a level (`lib/game/levels.ts`; so far missions 01 and 02) get a **Play it** button on the dashboard, next to the
 download. It opens `/play/<slug>`: a first-person stealth game. The agent sneaks to each terminal, fixes that lock's part of
-the real `main.py`, and the door opens. The last console runs `main.py` on the big screen and logs the mission. No shooting.
-Mission 01 is a vault building. Mission 02 is a launch complex around a silo (`o` on the map): each station that says GO adds its part
-to a 3D rocket with the student's own rocket name on it (`lib/game/rocket.ts`), and after the finale it lifts off.
+the real `main.py`, and the door opens. The last console runs `main.py`, plays the ending and logs the mission. No shooting.
 
+- **Mission 01** is a vault building, and training. Lock 1 prints the agent's own card (**I** shows it again). When caught, the agent shows
+  the card and gets a warning. The ending replays the break-in on security cameras, then the vault opens.
+- **Mission 02** is a launch complex around a silo (`o` on the map). Each station that says GO adds its part to a 3D rocket with the student's
+  own rocket name on it. The ending is the countdown and the flight to orbit (keys 1, 2 and 3 change the camera).
+- The endings show no terminal text: dashboards show the student's own values from `main.py`. **Skip** works.
+- **Caught** = back to the entrance of the room the agent is in. Code and open doors are kept.
 - Same access rules, values and tests as the download, and the same debrief code. Opening it counts as a download.
 - Python runs **in the browser** (Pyodide, about 9 MB from the jsdelivr CDN the first time). Endless loops are stopped after 10 seconds.
   That needs two headers, which `next.config.ts` sends for `/play/*` and `/game/*` only. Open the page with a plain `<a>`, not `<Link>`.
-- Code and open doors are saved in the browser (`localStorage`), not in the database: another computer starts fresh.
+- Code, open doors, the room and the card are saved in the browser (`localStorage`), not in the database: another computer starts fresh.
 - It needs a keyboard and a bigger screen; phones get a message instead.
-- Doorways are safe spots. When you change guards or cameras, keep every room crossable within about 12 seconds of arriving.
-- Run `npm run check:game` after changing a level (rooms reachable, terminals match the lesson's locks).
-- A new level needs an entry in `levels.ts` and one in `play.levels` of both `lib/i18n` files. Its `main.py` needs `LOCK n` or `STATION n`
-  headers (another word: add it in `mainFile.ts` and `Terminal.tsx`); a `STEP 0` belongs to terminal 1.
+- **Graphics:** Low, Medium (default) or High, in the start and pause menu. A slow PC is turned down by itself. Effects, speed, costs and licences: `REALISM_PLAN.md`.
+- **Voices:** `public/game/voice/<en|ar>/<clip>.mp3`, recorded offline; the words (`play.voice` in `lib/i18n`) are always on screen too, so a missing
+  clip does no harm. English: Kokoro (Apache-2.0). Arabic: OmniVoice (CC-BY-NC), **to be replaced before the site has ads or fees**.
+
+Files in `lib/game/`:
+
+- `levels.ts` maps, guards, doors; `world.ts` walls, sight, routes; `engine.ts` the 3D building, walking, guards, cameras.
+- `films.ts` the scenes that play by themselves: card printer, card checks, both endings. They send **cues** (`print`, `speak`, `shot`,
+  `liftoff`, `orbit`...); `PlayMission.tsx` listens and adds the voice, the words and the dashboards (`Dashboards.tsx`).
+- `look.ts` effects and quality; `haze.ts` hot air; `textures.ts` surfaces (photographs in `public/game/look`, CC0); `people.ts`, `rocket.ts`,
+  `sky.ts` (the flight's world), `card.ts` (the card and the boards on the big screen), `sound.ts`.
+- `python.ts` talks to the worker in `public/game/`, where `kit.py` runs the tests and `main.py`; `mainFile.ts` cuts `main.py` into locks.
+
+To add a level:
+
+1. Add an entry in `levels.ts` and one in `play.levels` of both `lib/i18n` files. `training` and `printer` (the card) are optional.
+2. Its `main.py` needs `LOCK n` or `STATION n` headers (another word: add it in `mainFile.ts` and `Terminal.tsx`); a `STEP 0` belongs to terminal 1.
+3. Give it an ending: a film in `films.ts`, its dashboards, and a branch in `finale()` in `PlayMission.tsx`. Today a level with a `rocket` flies, and
+   any other level gets mission 01's break-in, which only fits that map.
+4. What only shows up later needs its shaders built early (`warm()` in `engine.ts`), or the game freezes for seconds the first time.
+5. Doorways are safe spots. Keep every room crossable within about 12 seconds of arriving.
+6. Run `npm run check:game` (rooms reachable, light stays in its room, a door and a terminal for every lock).
 
 ## Email (Google Apps Script)
 
@@ -247,8 +269,7 @@ lib/package.ts        builds the download zip
 lib/progress.ts       mission board, unlocking within levels, points, ranks
 app/guide/[slug]      the field guide page
 app/play/[slug]       the game's page (components/game/: the screen, the terminal, the code editor)
-lib/game/             the game: levels.ts (maps), world.ts (walls, sight, routes), engine.ts (3D, guards), people.ts, rocket.ts,
-                      python.ts (talks to the Python worker), term.ts (the big screen), mainFile.ts (cuts main.py into locks)
+lib/game/             the game: see "The game" above
 public/game/          the Python side: the worker and kit.py (runs the tests and main.py)
 lib/handler/          the Handler: mission.ts (what it may see, focus), prompt.ts (its rules),
                       llm.ts (OpenRouter), guard.ts (blanks out answers), store.ts (database, sample copy)
