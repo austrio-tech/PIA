@@ -206,9 +206,8 @@ export function sign(lines: { text: string; color: string; size: number }[], w =
 export function glow() {
   const [c, g] = canvas(128, 128);
   const s = g.createRadialGradient(64, 64, 0, 64, 64, 64);
-  s.addColorStop(0, "rgba(255,255,255,0.9)");
-  s.addColorStop(0.35, "rgba(255,255,255,0.28)");
-  s.addColorStop(1, "rgba(255,255,255,0)");
+  // Fades out slowly towards the edge: night vision shows even the faintest rim.
+  for (let i = 0; i <= 16; i++) s.addColorStop(i / 16, `rgba(255,255,255,${(0.9 * (1 - i / 16) ** 3.2).toFixed(4)})`);
   g.fillStyle = s;
   g.fillRect(0, 0, 128, 128);
   return toTexture(c);

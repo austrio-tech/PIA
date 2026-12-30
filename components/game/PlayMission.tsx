@@ -20,7 +20,7 @@ import { Terminal, type GuidePart } from "./Terminal.tsx";
 type Phase = "brief" | "play" | "paused" | "hack" | "terminal" | "card" | "caught" | "finale" | "done";
 type Films = typeof import("@/lib/game/films.ts");
 type Saved = { base: string; main: string; opened: number; room?: number; card?: Card };
-type Voice = "card" | "guard1" | "guard2" | "camera1" | "camera2" | "vault" | "go" | "liftoff" | "stage" | "orbit";
+type Voice = "card" | "guard1" | "guard2" | "camera1" | "camera2" | "vault" | "go" | "liftoff" | "stage" | "orbit" | "wings";
 type BoardRow = Omit<Row, "name">;
 type BoardBig = Parameters<typeof drawBoard>[4];
 type Said = { who: string; text: string };
@@ -83,6 +83,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const [alarm, setAlarm] = useState(0);
   const [metres, setMetres] = useState<number | null>(null);
   const [crouch, setCrouch] = useState(false);
+  const [goggles, setGoggles] = useState(false);
   const [sound, setSound] = useState(true);
   const [lock, setLock] = useState(0);
   const [touch, setTouch] = useState(false);
@@ -152,6 +153,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       if (e.type === "near") setNear(e.lock);
       else if (e.type === "alarm") setAlarm(e.level);
       else if (e.type === "crouch") setCrouch(e.on);
+      else if (e.type === "goggles") setGoggles(e.on);
       else if (e.type === "way") {
         setMetres(e.metres);
         if (arrow.current) arrow.current.style.transform = `rotate(${-e.angle}rad)`;
@@ -452,6 +454,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     const wait = async (ms: number) => {
       for (let i = 0; i < ms && !skipped.current && game.current; i += 50) await sleep(50);
     };
+    g.lights(true); // the control room has its power back
     g.watch(true);
     const rows = (done: number) => (i: number): BoardRow => ({ state: i < done ? "ok" : i === done ? "now" : "wait", note: i < done ? (poll[i]?.note ?? "") : "" });
     const start = { label: "COUNTDOWN", text: `T-${count}`, color: "#f2b33d" };
@@ -473,15 +476,20 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     if (!game.current) return;
     g.watch(false);
     setSaid(null);
+    let spoken = false;
     await new Promise<void>((done) => {
       cue.current = (name, n) => {
         const says = p.flight.events;
         if (name === "end") return done();
         setEvent(name === "stage" ? says.stage(n!) : (says[name as "ignition"] ?? ""));
-        if (skipped.current && name !== "orbit") return;
+        if (skipped.current && name !== "orbit" && name !== "wings") return;
         if (name === "ignition") void say(p.flight.title, "liftoff");
         if (name === "stage") void say(p.flight.title, "stage");
-        if (name === "orbit") void say(p.flight.title, "orbit");
+        if (name === "orbit") void say(p.flight.title, "orbit").then(() => (spoken = true));
+        if (name === "wings") void (async () => {
+          for (let i = 0; i < 40 && !spoken; i++) await sleep(100); // one at a time
+          if (game.current && phaseRef.current !== "caught") void say(p.flight.title, "wings");
+        })();
       };
       void scenes.fly(g, stages, (facts.rocket_name ?? "").trim().slice(0, 9));
       if (skipped.current) g.skipTo(3 + scenes.FLIGHT_SKIP);
@@ -495,7 +503,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     g.sound.hush();
     g.sound.quiet();
     setSaid(null);
-    if (level.rocket) g.skipTo(3 + films.current!.FLIGHT_SKIP);
+    if (level.rocket) g.skipTo(3 + films.current!.FLIGHT_SKIP + ((g.peek().film ?? 0) >= 3 + films.current!.FLIGHT_SKIP ? 14.1 : 0)); // once: to orbit, twice: to the flight log
     else g.cut();
   };
 
@@ -547,6 +555,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     <div className="game">
       <canvas ref={canvas} aria-label={words.canvasLabel} />
 
+      {goggles && phase !== "brief" && phase !== "paused" && phase !== "terminal" && <div className="game-tube" aria-hidden />}
       {phase === "play" && (
         <div className="game-hud">
           <div className="game-goal">
@@ -582,7 +591,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
                 <div className="game-cols">
                   <ul>{p.rules.map((x) => <li key={x}><Rich text={x} /></li>)}</ul>
                   <dl aria-label={p.keysTitle}>
-                    {([["W A S D", p.keys.move], [p.mouse, p.keys.look], ["← →", p.keys.turn], ["E", p.keys.use], ["C", p.keys.crouch], ["Shift", p.keys.run], ["R", p.keys.again], ...(level.printer ? [["I", p.card.show] as const] : []), ["Esc", p.keys.pause]] as const).map(([k, v]) => (
+                    {([["W A S D", p.keys.move], [p.mouse, p.keys.look], ["← →", p.keys.turn], ["E", p.keys.use], ["C", p.keys.crouch], ["N", p.keys.night], ["Shift", p.keys.run], ["R", p.keys.again], ...(level.printer ? [["I", p.card.show] as const] : []), ["Esc", p.keys.pause]] as const).map(([k, v]) => (
                       <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>
                     ))}
                   </dl>

@@ -6,6 +6,7 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { BloomEffect, EffectComposer, EffectPass, NoiseEffect, BlendFunction, RenderPass, SMAAEffect, SMAAPreset, ToneMappingEffect, ToneMappingMode, VignetteEffect } from "postprocessing";
 import { N8AOPostPass } from "n8ao";
 import { HeatHaze } from "./haze.ts";
+import { Goggles } from "./night.ts";
 
 export type Quality = "low" | "medium" | "high";
 export const QUALITIES: Quality[] = ["low", "medium", "high"];
@@ -17,6 +18,8 @@ export class Finish {
   private room: THREE.Texture;
   private hazePass: EffectPass | null = null;
   private size: [number, number] = [1, 1];
+  private goggles: Goggles | null = null;
+  private dark = false;
   quality: Quality = "low";
 
   constructor(private renderer: THREE.WebGLRenderer, private scene: THREE.Scene, private camera: THREE.PerspectiveCamera) {
@@ -33,9 +36,9 @@ export class Finish {
     this.scene.environment = quality === "low" ? null : this.room;
     this.composer?.dispose();
     this.composer = null;
-    this.hazePass = null;
+    this.hazePass = this.goggles = null;
     const { renderer, scene, camera } = this;
-    renderer.toneMapping = quality === "low" ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
+    renderer.toneMapping = quality === "low" ? THREE.CustomToneMapping : THREE.NoToneMapping;
     if (quality !== "low") {
       const c = (this.composer = new EffectComposer(renderer, { frameBufferType: THREE.HalfFloatType }));
       c.addPass(new RenderPass(scene, camera));
@@ -52,10 +55,18 @@ export class Finish {
       grain.blendMode.opacity.value = 0.05;
       c.addPass(new EffectPass(camera,
         new BloomEffect({ mipmapBlur: true, intensity: 0.75, luminanceThreshold: 1.25, luminanceSmoothing: 0.2, radius: 0.7 }),
-        new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }),
+        new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), (this.goggles = new Goggles()),
         new SMAAEffect({ preset: quality === "high" ? SMAAPreset.HIGH : SMAAPreset.LOW }), grain, new VignetteEffect({ darkness: 0.42, offset: 0.3 })));
     }
+    this.night(this.dark);
     this.resize(...this.size);
+  }
+
+  /** The night vision goggles, on or off (night.ts). */
+  night(on: boolean) {
+    this.dark = on;
+    if (this.goggles) this.goggles.on = on;
+    this.renderer.toneMappingExposure = Math.abs(this.renderer.toneMappingExposure) * (on && this.quality === "low" ? -1 : 1);
   }
 
   resize(w: number, h: number) {

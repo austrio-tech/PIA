@@ -103,12 +103,16 @@ the real `main.py`, and the door opens. The last console runs `main.py`, plays t
 - **Mission 01** is a vault building, and training. Lock 1 prints the agent's own card (**I** shows it again). When caught, the agent shows
   the card and gets a warning. The ending replays the break-in on security cameras, then the vault opens.
 - **Mission 02** is a launch complex around a silo (`o` on the map). Each station that says GO adds its part to a 3D rocket with the student's
-  own rocket name on it. The ending is the countdown and the flight to orbit (keys 1, 2 and 3 change the camera).
+  own rocket name on it. The ending is the countdown, the flight to orbit (keys 1, 2 and 3 change the camera),
+  and a satellite that comes out and unfolds its solar wings (`satellite.ts`).
 - **Locks** are a terminal on a desk, or (`wrist: true`) the door itself, hacked with the screen on the agent's arm. Both are the same `Terminal.tsx`.
 - **HQ's radio:** only the player hears it. HQ explains the mission at the start and what waits in each next room; the agent answers. Subtitles always, **R** repeats.
   The words are in `lib/i18n/radio.en.ts` and `radio.ar.ts` (line n plays when n locks are open).
 - **Difficulty:** Easy, Normal, Hard in the start and pause menu (`DIFFICULTY` in `levels.ts`): how fast the guards walk, how far and how soon they see, how far they
   hear running, and on Hard no arrow. The Python, the tests and the points are the same.
+- **Lights out:** PIA cuts the building's lights before the agent goes in, so guards need torches and the agent wears green night vision (**N** takes it off).
+  When someone is caught, and in the endings, the lights come on. `night.ts` is the picture, `lights()` in `engine.ts` the switch.
+- **Faces:** a guard's lips follow the sound of the voice clip while it plays (`mouth()` in `sound.ts`, `mimic()` in `people.ts`), in any language. A new clip needs no extra work.
 - The endings show no terminal text: dashboards show the student's own values from `main.py`. **Skip** works.
 - **Caught** = back to the entrance of the room the agent is in. Code and open doors are kept.
 - Same access rules, values and tests as the download, and the same debrief code. Opening it counts as a download.
@@ -125,7 +129,7 @@ Files in `lib/game/`:
 - `levels.ts` maps, guards, doors; `world.ts` walls, sight, routes; `engine.ts` the 3D building, walking, guards, cameras.
 - `films.ts` the scenes that play by themselves: card printer, card checks, both endings. They send **cues** (`print`, `speak`, `shot`,
   `liftoff`, `orbit`...); `PlayMission.tsx` listens and adds the voice, the words and the dashboards (`Dashboards.tsx`).
-- `look.ts` effects and quality; `haze.ts` hot air; `textures.ts` surfaces (photographs in `public/game/look`, CC0); `people.ts`, `rocket.ts`,
+- `look.ts` effects and quality; `night.ts` night vision; `haze.ts` hot air; `textures.ts` surfaces (photographs in `public/game/look`, CC0); `people.ts`, `rocket.ts`, `satellite.ts`,
   `sky.ts` (the flight's world), `card.ts` (the card and the boards on the big screen), `sound.ts`.
 - `wrist.ts` the agent's arm and its small screen, in 3D; the screen with the code on it is HTML (`wrist.css`).
 - `python.ts` talks to the worker in `public/game/`, where `kit.py` runs the tests and `main.py`; `mainFile.ts` cuts `main.py` into locks.

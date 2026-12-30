@@ -29,9 +29,11 @@ Tiers: **low**, **medium** (the default) and **high** are the player's Graphics 
 | 3 | Light from the surroundings | Steel, paint and glass reflect a soft room. The room is made in code (`RoomEnvironment`), so there is nothing to download | `Finish` constructor in `look.ts`, strength 0.32 | Medium, high. Low gets a little more plain light instead |
 | 4 | Photographed surfaces | Colour, bumps and roughness from real plaster, concrete, steel and wood. Wall, floor, ceiling and door colours are still painted in code, with the photograph worked in. The crates use the wood photograph itself | `loadLook()`, `photo()`, `picture()` in `textures.ts`; `mats` in `build()`; vault door in `door()` | All |
 | 5 | Crates with real shape | Planks set back in a frame of beams, instead of a plain box | `crateShape()` in `engine.ts` | All, if the photographs load |
-| 6 | Real people | Scanned-looking men with bones, real uniforms and motion-captured walking and talking, from Microsoft Rocketbox (MIT). Meta's human model (MHR) was checked: free to use, but a bare body without clothes, hair or movements. If the files don't load, the older figures made in code are used | `people.ts`, `public/game/people/`; made by `_instructor/game_lab/people/` | All |
+| 6 | Real people | Three soldiers in helmet and vest, and a masked agent, with bones and motion-captured walking and talking, from Microsoft Rocketbox (MIT). Meta's human model (MHR) was checked: free to use, but a bare body without clothes, hair or movements. If the files don't load, the older figures made in code are used | `people.ts`, `public/game/people/`; made by `_instructor/game_lab/people/` | All |
+| 6b | Faces | The guards blink, and jaw, lips and mouth corners follow the voice clip: how loud it is and which tones are in it, 60 times a second | `mouth()` in `sound.ts`, `mimic()` in `people.ts` | All |
 | 7 | Soft-edged torch shadows | Walls, doors, crates and pillars stop the torchlight. Low: 1 torch, 512 px shadow map, guards cast no shadow. Medium: 1 torch, 1024 px, guards cast shadows. High: 2 torches | `torches` and `setQuality()` in `engine.ts` | All |
 | 8 | Torch beams in the air | A see-through cone that ends where it meets a wall, floor or ceiling. High shows two beams, the others one | `beam()` and `shine()` in `engine.ts` | All |
+| 8b | Night vision | The building's lights are off. The goggles add a soft light of their own and turn the picture into bright green, with some grain. Low does it in the last colour step, without an extra effect | `night.ts`; `light()` in `engine.ts` | All |
 | 9 | Shadow in corners | Ambient occlusion with N8AO, radius 0.9 m, half size. Tried on Medium and taken out: it cost 9 of 31 frames a second | `set()` in `look.ts` | High |
 | 10 | Glow | Bloom, only on things brighter than 1.25: lamps, lit windows, the sun, the scan line | `set()` in `look.ts`; bright colours in `engine.ts`, `sky.ts`, `films.ts` | Medium, high |
 | 11 | Lens finish | Smooth edges (SMAA), a little film grain (0.05) and slightly dark picture corners. Low has no SMAA: it has the browser's own edge smoothing only if the game was opened on Low | `set()` in `look.ts` | Medium, high |
@@ -39,6 +41,7 @@ Tiers: **low**, **medium** (the default) and **high** are the player's Graphics 
 | 13 | Heat shimmer | The air shakes around the engines, only while they burn | `HeatHaze` in `haze.ts`; switched on by `fly()` in `films.ts` | Medium, high |
 | 14 | Fire and smoke | Three glowing cones, a flickering light and 90 smoke pictures that spread out above the silo | `fly()` in `rocket.ts`; `smoke()` in `textures.ts` | All |
 | 15 | The world outside | The launch site, clouds, the curved Earth with town lights, the band of air, sunrise and stars. All made in code, and shown only during the flight. Grey mist hides the swap from launch site to Earth | `Sky` in `sky.ts` | All |
+| 15b | Satellite | The nose opens in two, a satellite in gold foil slides out and unfolds eight solar panels and a dish | `satellite.ts` | All |
 | 16 | Gold vault picture | Gold blocks build the picture the student unsealed, line by line | `breakIn()` in `films.ts` | All |
 
 ## Skip: what is not used
@@ -99,6 +102,7 @@ The game has 6 guards per mission, no bullets and no crowds, and it is limited b
   It doesn't run during films. A PC that stays between 29 and 40 frames keeps its setting: the player can lower it in the menu.
 - **Guards must stay easy to see.** This is a stealth game, so looks never win over fairness. Check after every change to light, fog, grain or bloom:
   the pale strip on the back, the glow on the floor in front of guards and cameras, and the torch beam. The floor glow is the same on all three settings.
+  It starts 1.7 m ahead of the guard, where a torch held out straight meets the floor. At night the faintest glow is made bright, so glows need a soft rim (`glow()` in `textures.ts`).
 
 ## Downloads
 
@@ -111,9 +115,9 @@ Everything is served from the site, except Python itself. Sizes are the files as
 | Metal plate | `steel-color`, `steel-normal`, `steel-rough` | 30 + 11 + 20 KB = 61 KB | CC0, Poly Haven |
 | Wood planks | `wood-color`, `wood-normal`, `wood-rough` | 88 + 80 + 16 KB = 184 KB | CC0, Poly Haven |
 | **All surfaces** | 12 WebP files | **1,009 KB** | Links in `LICENSES.txt` |
-| People: three guards and the agent | `public/game/people/*.glb` | 2.5 MB | Microsoft Rocketbox, MIT: keep `LICENSES.txt` with them |
-| English voices | `public/game/voice/en/` | 1.6 MB | Kokoro, Apache-2.0 |
-| Arabic voices | `public/game/voice/ar/` | 1.8 MB | OmniVoice, CC-BY-NC: replace before the site has ads or fees |
+| People: three guards and the agent | `public/game/people/*.glb` | 4.1 MB | Microsoft Rocketbox, MIT: keep `LICENSES.txt` with them |
+| English voices | `public/game/voice/en/` | 1.7 MB | Kokoro, Apache-2.0 |
+| Arabic voices | `public/game/voice/ar/` | 1.9 MB | OmniVoice, CC-BY-NC: replace before the site has ads or fees |
 
 - All 12 surface files load on every setting, Low too. If one is missing, the game uses only the painted surfaces.
 - No downloads for the reflections, sky, smoke, flames, the agent's arm, rocket, card or sound effects: they are made in code.
@@ -133,6 +137,7 @@ can't be compared one to one with the numbers from before.
 | Mission 02, silo glass: draw calls | 222 | 161 | 181 | not measured again |
 
 - With the real people, the arm screen and the radio (2026-12-29): Medium 50 (mission 01) and 54 (mission 02 at the glass), 75 and 168 draw calls. No measurable cost.
+- With night vision, the soldiers and moving faces (2026-12-30): Low 60, Medium 49 (mission 01) and 52 (mission 02 at the glass), High 25 and 18. No measurable cost on Medium.
 - Fixed then: after each catch a second drawing loop kept running, so the game got slower and slower (17 ms a picture, 175 after six catches). Now it stays the same.
 - 60 is the screen's own limit. The PC had other programs open, so numbers move by some 10 frames from run to run.
 - **High is for a PC with a real graphics card.** On the test PC it is too slow, and the game turns itself down.

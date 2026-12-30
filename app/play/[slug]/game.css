@@ -8,6 +8,8 @@
 .game .linklike { background: none; border: 0; padding: 0; color: var(--cyan); font: inherit; cursor: pointer; }
 .game .linklike:hover { text-decoration: underline; }
 
+/* The edge of the night vision tube. */
+.game-tube { position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse 74% 82% at 50% 50%, transparent 62%, rgb(0 6 1 / .55) 84%, rgb(0 3 0 / .94) 100%); }
 .game-hud { position: absolute; inset: 0; pointer-events: none; text-shadow: 0 1px 4px #000; }
 .game-goal { position: absolute; top: 20px; inset-inline-start: 24px; display: grid; gap: 2px; max-width: min(420px, 60vw); }
 .game-goal small { color: var(--amber); font-size: 13px; }

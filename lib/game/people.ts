@@ -6,14 +6,16 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { clone } from "three/addons/utils/SkeletonUtils.js";
+import type { Mouth } from "./sound.ts";
 import { weave } from "./textures.ts";
 
 const SKIN = [0xc68e64, 0x8d5a3a, 0xe0b08c, 0x6f4630, 0xb27b52, 0xd49c74];
-const UNIFORM = [0x33476a, 0x41514a, 0x514158];
+const UNIFORM = [0x474d40, 0x4d4535, 0x3b4249]; // worn green, brown and grey
 
 export type Pose = "walk" | "talk" | "show" | "point" | "hack";
 export type Person = {
   root: THREE.Group; head: THREE.Group; hand: THREE.Group; // hand: the left one, free to hold a card
+  mouth: Mouth; // set it while they speak (sound.ts), and the lips follow
   walk(phase: number, amount: number, pose?: Pose, clock?: number): void;
 };
 
@@ -24,8 +26,10 @@ type Extras = { bones: string[]; moves: Record<"walk" | "idle" | "talk" | "show"
 type Model = {
   scene: THREE.Object3D; bones: string[]; moves: Extras["moves"]; turns: Float32Array; // turns: four numbers per bone, picture after picture
   material: THREE.MeshStandardMaterial; dressed: Map<number, THREE.Material>;
-  left: number[]; right: number[]; up: number[]; jaw: number; jawAxis: THREE.Vector3;
+  left: number[]; right: number[]; up: number[]; jaw: number; jawAxis: THREE.Vector3; face: FacePart[];
 };
+/** A bone of the face: where it rests, and which way is out to the side, up and ahead, as its parent sees it. */
+type FacePart = { name: string; at: THREE.Vector3; side: THREE.Vector3; up: THREE.Vector3; ahead: THREE.Vector3 };
 
 const FILES = ["guard-1", "guard-2", "guard-3", "agent"];
 const IDLE_SECS = 11.7, TALK_SECS = 12;
@@ -68,6 +72,8 @@ function prepare(scene: THREE.Object3D): Model {
   straight.quaternion.copy(tilt).invert();
   neck.add(straight.add(joint.add(head)));
   head.position.set(0, 0, 0);
+  head.quaternion.premultiply(tilt); // as it was, now that the joint is straight
+  scene.updateMatrixWorld(true);
   const b = x.bones.indexOf("Bip01_Head");
   const q = new THREE.Quaternion();
   for (let i = b * 4; i < turns.length; i += x.bones.length * 4) q.fromArray(turns, i).premultiply(tilt).toArray(turns, i);
@@ -91,9 +97,17 @@ function prepare(scene: THREE.Object3D): Model {
   for (const t of [material.map, material.normalMap, material.roughnessMap]) t!.anisotropy = 4;
   const jaw = x.bones.indexOf("Bip01_MJaw");
   const jawAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(bone("MJaw").getWorldQuaternion(new THREE.Quaternion()).invert());
+  const face = ["MUpperLip", "LUpperlip", "RUpperlip", "LMouthCorner", "RMouthCorner", "MBottomLip", "LMouthBottom", "RMouthBottom", "LEyeBlinkTop", "REyeBlinkTop", "LEyeBlinkBottom", "REyeBlinkBottom", "LInnerEyebrow", "RInnerEyebrow", "LCheek", "RCheek"].flatMap((n): FacePart[] => {
+    const o = bone(n);
+    if (!o) return []; // the agent wears a mask
+    const back = o.parent!.getWorldQuaternion(new THREE.Quaternion()).invert();
+    const x = o.getWorldPosition(new THREE.Vector3()).x;
+    const to = (a: number, b: number, c: number) => new THREE.Vector3(a, b, c).applyQuaternion(back);
+    return [{ name: o.name, at: o.position.clone(), side: to(Math.abs(x) < 0.004 ? 0 : Math.sign(x), 0, 0), up: to(0, 1, 0), ahead: to(0, 0, -1) }];
+  });
   const some = (r: RegExp) => x.bones.flatMap((n, i) => (r.test(n) ? [i] : []));
   const arm = "(Clavicle|UpperArm|Forearm|Hand|Finger)";
-  return { scene, bones: x.bones, moves: x.moves, turns, material, dressed: new Map(), left: some(RegExp(`_L_${arm}`)), right: some(RegExp(`_R_${arm}`)), up: some(/_(Neck|Head)$/), jaw, jawAxis };
+  return { scene, bones: x.bones, moves: x.moves, turns, material, dressed: new Map(), left: some(RegExp(`_L_${arm}`)), right: some(RegExp(`_R_${arm}`)), up: some(/_(Neck|Head)$/), jaw, jawAxis, face };
 }
 
 /** The cloth in the pictures is grey, and marked in the red part of the roughness picture: here it gets its colour. */
@@ -175,6 +189,29 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
   const size = bones.length * 4;
   const now = new Float32Array(size), other = new Float32Array(size), held = new Float32Array(size), want = new Float32Array(size);
   const nod = new THREE.Quaternion();
+  const face = m.face.map((f) => ({ ...f, o: body.getObjectByName(f.name)! }));
+  const lips = { open: 0, wide: 0, round: 0 };
+  let blink = 2 + i;
+  /** Lips, eyelids and brows, in millimetres from where they rest. */
+  const mimic = (mouth: Mouth, clock: number) => {
+    for (const n of ["open", "wide", "round"] as const) lips[n] += (Math.min(1, mouth[n]) - lips[n]) * (mouth[n] > lips[n] ? 0.6 : 0.35);
+    const { open: a, wide: e, round: u } = lips;
+    if (clock > blink + 0.16) blink = clock + 1.6 + ((i * 7 + clock * 13) % 3.4);
+    const shut = clock > blink ? Math.sin(((clock - blink) / 0.16) * Math.PI) : 0;
+    for (const f of face) {
+      const n = f.name;
+      let [side, up, ahead] = [0, 0, 0];
+      if (/Upper/i.test(n)) [side, up, ahead] = [-2 * u + e, 3 * a + 1.5 * e, 6 * u];
+      else if (/Corner/.test(n)) [side, up, ahead] = [6 * e - 8 * u, -5 * a + 2 * e, 4 * u - 2 * e];
+      else if (/Bottom(Lip)?$/.test(n) && !/Eye/.test(n)) [side, up, ahead] = [-2 * u + e, -2 * a, 6 * u];
+      else if (/BlinkTop/.test(n)) up = -11 * shut;
+      else if (/BlinkBottom/.test(n)) up = 1.5 * shut;
+      else if (/Eyebrow/.test(n)) up = 3 * Math.max(0, a - 0.45);
+      else if (/Cheek/.test(n)) up = 1.5 * e;
+      f.o.position.copy(f.at).addScaledVector(f.side, side / 1000).addScaledVector(f.up, up / 1000).addScaledVector(f.ahead, ahead / 1000);
+    }
+    return a;
+  };
 
   /** Mixes b into a, bone by bone, the short way round. */
   const mix = (a: Float32Array, b: Float32Array, t: number, only?: number[]) => {
@@ -199,10 +236,12 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
 
   let k = 0; // goes to 1 while a pose is held
   let last: Pose = "walk";
+  const mouth: Mouth = { open: 0, wide: 0, round: 0 };
   return {
     root,
     head,
     hand,
+    mouth,
     walk(phase, amount, pose = "walk", clock = 0) {
       const a = Math.max(0, Math.min(1, amount));
       const s = pick(now, moves.idle, (clock + i * 2.9) / IDLE_SECS);
@@ -212,12 +251,10 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
 
       if (pose !== "walk") last = pose;
       k += ((pose === "walk" ? 0 : 1) - k) * 0.12;
-      let speak = 0;
       if (last !== "walk" && k > 0.005) {
         if (last === "talk") {
           // There and back again, so that it never jumps.
           pick(want, moves.talk, 0.01 + 0.97 * Math.abs(((clock / TALK_SECS + i * 0.37) % 2) - 1));
-          speak = k * Math.max(0, 0.35 + 0.4 * Math.sin(clock * 11.3) + 0.35 * Math.sin(clock * 17.9 + 1));
         } else pick(want, moves[last], last === "hack" ? 0.25 + 0.2 * Math.sin(clock * 9) * Math.sin(clock * 3.1) : 0);
         const both = last === "hack" || (agent && last === "talk");
         if (k < 0.13) held.set(pose === "walk" ? held : want);
@@ -228,7 +265,8 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
         if (last === "hack") mix(now, want, k, m.up);
       }
       for (let n = 0; n < bones.length; n++) bones[n].quaternion.fromArray(now, n * 4);
-      if (speak) bones[m.jaw].quaternion.multiply(nod.setFromAxisAngle(m.jawAxis, -0.13 * speak));
+      const open = mimic(mouth, clock);
+      if (open > 0.01) bones[m.jaw].quaternion.multiply(nod.setFromAxisAngle(m.jawAxis, -0.24 * open));
     },
   };
 }
@@ -380,6 +418,7 @@ function simplePerson(i: number, uniforms: number[], agent: boolean): Person {
     root,
     head,
     hand,
+    mouth: { open: 0, wide: 0, round: 0 }, // this one has painted lips
     walk(phase, amount, pose = "walk", clock = 0) {
       if (pose !== "walk") last = pose;
       k += ((pose === "walk" ? 0 : 1) - k) * 0.12;

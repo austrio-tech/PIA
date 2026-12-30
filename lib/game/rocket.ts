@@ -2,11 +2,12 @@
 
 import * as THREE from "three";
 import type { RocketPart } from "./levels.ts";
+import { Satellite } from "./satellite.ts";
 import { smoke } from "./textures.ts";
 
 export const IGNITION = 1.8; // seconds of fire before it moves
 export const CLIMB = 27; // seconds from lift-off to orbit
-export const ORBIT = 8; // seconds in orbit before the flight log
+export const ORBIT = 14; // seconds in orbit before the flight log: the satellite comes out
 const HULL = [0.95, 9.05]; // from, to
 
 /** Where the flight is, t seconds after ignition. The same curves as the mission's own flight. */
@@ -34,6 +35,7 @@ export class Rocket {
   private stages = 3;
   private last = 0;
   readonly paint: THREE.MeshPhysicalMaterial;
+  readonly satellite: Satellite;
 
   constructor(x: number, y: number, z: number, scene: THREE.Scene, solved: RocketPart[]) {
     this.base = y;
@@ -108,6 +110,9 @@ export class Rocket {
         add(g, red, Math.cos(a) * 1.02, 0.95, -Math.sin(a) * 1.02).rotation.y = a;
       }
     });
+
+    this.satellite = new Satellite(red, steel);
+    this.root.add(this.satellite.root);
 
     // The tower stays on the ground, and so does its clock.
     const tower = new THREE.Group();
@@ -329,6 +334,14 @@ export class Rocket {
       m.color.setRGB(0.78 + Math.max(0, 0.7 - age * 0.3), 0.7 + Math.max(0, 0.25 - age * 0.12), 0.64); // lit by the fire at first
     });
     return loose;
+  }
+
+  /** In orbit, t seconds after the engine stopped: the nose opens and the satellite comes out. */
+  release(t: number) {
+    if (t <= 0) return "";
+    this.pieces.get("nose")!.real.children[0].visible = false; // two halves take the cone's place
+    for (const m of this.pieces.get("antenna")!.real.children.slice(0, 2)) m.visible = false;
+    return this.satellite.step(t);
   }
 
   private get home() {

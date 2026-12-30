@@ -128,7 +128,7 @@ const VAULT: Level = {
 const LAUNCH: Level = {
   slug: "02_numeric_types",
   signs: { lock: "STATION", done: "GO", console: "LAUNCH CONSOLE" },
-  look: { wall: "#7b7f80", panel: "#4a4f55", stripe: "#d9622b", uniforms: [0x8a4a22, 0x44505c, 0x6b6f3a] },
+  look: { wall: "#7b7f80", panel: "#4a4f55", stripe: "#d9622b", uniforms: [0x6b5236, 0x3e464d, 0x565a38] },
   rocket: { 1: "fuel", 2: "antenna", 3: "cabin", 4: "stages", 5: "clock", 6: "nose", 7: "fins" },
   map: [
     "############################",

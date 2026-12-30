@@ -1,5 +1,8 @@
 // The game's sounds, made on the spot with the browser's own synthesizer. Only the voices are files (public/game/voice).
 
+/** What a mouth does right now, each 0..1: open (a), wide (e, i, s), round (o, u). */
+export type Mouth = { open: number; wide: number; round: number };
+
 export class Sound {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
@@ -7,6 +10,10 @@ export class Sound {
   private on = true;
   private voice: HTMLAudioElement | null = null;
   private engines: AudioNode[] = [];
+  private ear: AnalyserNode | null = null; // listens to the voice that is speaking: lips follow it
+  private bins = new Uint8Array(512);
+  private loud = 90;
+  private silent = 0; // until when somebody speaks whose voice can't be played
 
   /** Browsers only allow sound after a click or a key press, so this is called from one. */
   wake() {
@@ -36,7 +43,8 @@ export class Sound {
 
   set(on: boolean) {
     this.on = on;
-    if (this.voice) this.voice.muted = !on;
+    if (this.voice && !this.ear) this.voice.muted = !on;
+    if (this.speaker) this.speaker.gain.value = on ? 1 : 0;
     if (this.out && this.ctx) this.out.gain.setTargetAtTime(on ? 0.5 : 0, this.ctx.currentTime, 0.05);
   }
 
@@ -115,11 +123,53 @@ export class Sound {
   say(lang: string, clip: string): Promise<void> {
     this.hush();
     const a = (this.voice = new Audio(`/game/voice/${lang}/${clip}.mp3`));
-    a.muted = !this.on;
+    this.silent = 0;
+    this.loud = 90;
+    if (this.ctx) {
+      if (!this.ear) {
+        this.ear = this.ctx.createAnalyser();
+        this.ear.fftSize = 1024;
+        this.ear.smoothingTimeConstant = 0.45;
+        this.speaker = this.ctx.createGain(); // sound off is after the ear: lips still move
+        this.speaker.gain.value = this.on ? 1 : 0;
+        this.ear.connect(this.speaker).connect(this.ctx.destination);
+      }
+      this.ctx.createMediaElementSource(a).connect(this.ear);
+    } else a.muted = !this.on;
+    const lost = () => void (this.voice === a && (this.silent = performance.now() + 5000));
     return new Promise((done) => {
-      a.onended = a.onerror = a.onpause = () => done();
-      a.play().catch(() => done());
+      a.onended = a.onpause = () => done();
+      a.onerror = () => (lost(), done());
+      a.play().catch(() => (lost(), done()));
     });
+  }
+  private speaker: GainNode | null = null;
+
+  /** The mouth of whoever is speaking, from the sound itself. */
+  mouth(): Mouth {
+    const now = performance.now();
+    if (now < this.silent) {
+      const s = now / 1000;
+      return { open: Math.max(0, 0.3 + 0.35 * Math.sin(s * 11.3) + 0.35 * Math.sin(s * 17.9 + 1)), wide: Math.max(0, Math.sin(s * 5.1)) * 0.6, round: Math.max(0, -Math.sin(s * 5.1)) * 0.5 };
+    }
+    if (!this.ear || !this.ctx || !this.voice || this.voice.paused || this.voice.ended) return { open: 0, wide: 0, round: 0 };
+    this.ear.getByteFrequencyData(this.bins);
+    const band = (from: number, to: number) => {
+      const [a, b] = [from, to].map((f) => Math.round((f * this.ear!.fftSize) / this.ctx!.sampleRate));
+      let sum = 0;
+      for (let i = a; i <= b; i++) sum += this.bins[i];
+      return sum / (b - a + 1);
+    };
+    const [low, first, second, hiss] = [band(180, 420), band(480, 1000), band(1700, 2800), band(3600, 6500)];
+    const all = Math.max(low, first, second);
+    this.loud = Math.max(all, this.loud * 0.996, 60);
+    const level = Math.max(0, all / this.loud - 0.35) / 0.65;
+    const share = (x: number) => Math.max(0, Math.min(1, x));
+    return {
+      open: level * share(0.95 + (first - low) / 80),
+      wide: Math.min(1, level * share((second - first) / 50 + 0.7) + 0.5 * share((hiss - first) / 50)),
+      round: level * share((low - Math.max(first, second)) / 45 - 0.35),
+    };
   }
   hush() {
     this.voice?.pause();
@@ -135,6 +185,6 @@ export class Sound {
   close() {
     this.hush();
     void this.ctx?.close();
-    this.ctx = null;
+    this.ctx = this.ear = null;
   }
 }

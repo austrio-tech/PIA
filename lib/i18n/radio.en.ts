@@ -3,7 +3,7 @@
 export const radio = {
   "01_variables_and_data_types": [
     {
-      hq: "Agent, this is HQ. Only you can hear me. Tonight is your training. Seven locks stand between you and the vault, and each one opens when your Python is right. This room is empty, so take your time. Go to the terminal and make yourself an agent card.",
+      hq: "Agent, this is HQ. Only you can hear me. Tonight is your training. We have just cut the lights, so put your night vision on. The guards only have torches. The locks and the terminals still have power, and each lock opens when your Python is right. This room is empty. Go to the terminal and make yourself an agent card.",
       me: "Copy that, HQ. Card first, then the vault.",
     },
     {
@@ -19,7 +19,7 @@ export const radio = {
       me: "Understood. Quiet shoes tonight.",
     },
     {
-      hq: "You're walking into the power room. Red light, one guard, and somebody has mixed up two wires in the fuse box. Fix them in the code, and the next door gets its power back.",
+      hq: "You're walking into the power room. One guard, and somebody has mixed up two wires in the fuse box. Fix them in the code, and the next door gets its power back.",
       me: "Swapped wires? Let me have a look.",
     },
     {
@@ -37,7 +37,7 @@ export const radio = {
   ],
   "02_numeric_types": [
     {
-      hq: "Flight Director, this is HQ. A hacker wiped the flight computer and locked the whole launch complex. The rocket leaves tonight, and you're the only one who can bring it back. Seven stations have to say GO. The first one is fuel, in this room. Nobody is watching it yet.",
+      hq: "Flight Director, this is HQ. A hacker wiped the flight computer and locked the whole launch complex. The rocket leaves tonight, and you're the only one who can bring it back. We cut the lights for you, so use your night vision. Seven stations have to say GO. The first one is fuel, in this room. Nobody is watching it yet.",
       me: "I hear you, HQ. Let's fill her up.",
     },
     {

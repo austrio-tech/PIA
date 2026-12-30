@@ -386,7 +386,7 @@ export const en = {
     levels: { // what differs from mission to mission, by the lesson's folder name
       "01_variables_and_data_types": {
         brief: [
-          "It's past midnight, and the vault building is dark. Seven locks stand between you and the vault, and every one of them runs on Python.",
+          "It's past midnight, and the Agency has just cut the lights in the vault building. You see in the dark with **night vision**. The guards only have torches. Seven locks stand between you and the vault, and every one of them runs on Python.",
           "This is your **training**. Get caught here and you only get a warning. In a real mission it could cost you your life.",
           "Sneak from lock to lock. Some have a terminal, others you hack with the screen on your arm. Each time, fix that part of your own `main.py`. When the code is right, the building obeys.",
         ],
@@ -422,6 +422,7 @@ export const en = {
       "02_numeric_types": {
         brief: [
           "Tonight the Agency launches its first rocket, and you are the Flight Director. A hacker wiped the flight computer and locked down the launch complex.",
+          "The Agency has cut the lights before sending you in. You have **night vision**, the hacker's guards only have torches.",
           "Go around the silo from station to station. At each one, fix that part of your own `main.py`. Every station that says GO adds its part to the rocket.",
         ],
         start: "Enter the launch complex",
@@ -462,7 +463,7 @@ export const en = {
       "**Take your time with the code.** Nobody moves while a terminal or your arm screen is open.",
     ],
     keysTitle: "Controls",
-    keys: { move: "move", look: "look around", turn: "turn", use: "use a terminal", crouch: "crouch", run: "run (loud)", again: "hear HQ again", pause: "pause" },
+    keys: { move: "move", look: "look around", turn: "turn", use: "use a terminal", crouch: "crouch", night: "night vision on / off", run: "run (loud)", again: "hear HQ again", pause: "pause" },
     mouse: "Mouse",
     resume: "Continue",
     startOver: "Start over from the first door",
@@ -556,6 +557,7 @@ export const en = {
       liftoff: "Ignition. And lift-off!",
       stage: "Stage separation confirmed.",
       orbit: "We have orbit. Outstanding work, Flight Director. Every number on this flight came from your own code.",
+      wings: "Satellite released. Solar wings open. We have power, and we have a signal.",
     },
     replay: {
       title: "Security replay",
@@ -597,6 +599,8 @@ export const en = {
         stage: (n: number) => `Stage ${n} falls away`,
         cutoff: "Main engine off",
         orbit: "Orbit reached",
+        satellite: "The nose opens: here comes the satellite",
+        wings: "Solar wings open",
       },
       log: "Flight log",
       rocket: "Rocket",

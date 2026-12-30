@@ -1,8 +1,8 @@
 guard-1.glb, guard-2.glb, guard-3.glb, agent.glb
 
 Made from the Microsoft Rocketbox avatar library: https://github.com/microsoft/Microsoft-Rocketbox
-Avatars Security_Male_01, Police_Male_01, Police_Male_04 and Police_Male_02; movements m_walk_neutral, m_idle_neutral_01 and m_gestic_talk_neutral_01.
-Changed: turned, scaled and packed into one file per person; pistols, helmet, flag, police badges and "S.W.A.T." signs taken out;
+Avatars Military_Male_03, Military_Male_01, Military_Male_04 (guards) and Police_Male_02 (agent); movements m_walk_neutral, m_idle_neutral_01 and m_gestic_talk_neutral_01.
+Changed: turned, scaled and packed into one file per person; weapons, the agent's helmet, flags, unit signs, names and "S.W.A.T." signs taken out;
 a pale strip added on the back; uniform cloth made grey so that the game can colour it; new arm poses.
 
 MIT License

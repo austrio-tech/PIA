@@ -69,6 +69,7 @@ export function printCard(g: Game) {
     if (lines !== line && t > 0.9) {
       line = lines;
       if (lines < 16) g.sound.print();
+      g.bare = true; // goggles up: a card is worth seeing in colour
     }
     card.visible = t > 0.9;
     lamp.color.set(t > 3.3 ? 0x3ddc8f : Math.sin(t * 20) > 0 ? 0xf2b33d : 0x3a2a0a);
@@ -135,6 +136,7 @@ export function lowerArm(g: Game, door: number, open: boolean) {
 /** The I key: the card up close, until g.taken is set. */
 export function readCard(g: Game) {
   g.taken = false;
+  g.bare = true;
   let up = 0;
   return g.film((_, dt) => {
     up += (g.taken ? -dt : dt) / 0.3;
@@ -153,12 +155,12 @@ export function askedByGuard(g: Game) {
   guard.alarm = 0;
   return g.film((t, dt) => {
     g.yaw += turn(facing(g, guard) - g.yaw) * Math.min(1, dt * 7);
-    g.pitch += (-0.02 - g.pitch) * Math.min(1, dt * 7);
+    g.pitch += ((here && t - here > 2.7 ? 0.005 : -0.02) - g.pitch) * Math.min(1, dt * 7);
     g.eye += (EYE - g.eye) * Math.min(1, dt * 6);
     g.place();
     const d = Math.hypot(guard.x - g.x, guard.z - g.z);
     let step = 0;
-    if (!here && d > 1.75 && way.length && t < 6) {
+    if (!here && d > 1.5 && way.length && t < 6) {
       const next = way.length > 1 || d > 2.4 ? { x: mid(way[0].x), z: mid(way[0].z) } : { x: g.x, z: g.z };
       const far = Math.hypot(next.x - guard.x, next.z - guard.z);
       step = Math.min(far, 3 * dt);
@@ -172,15 +174,23 @@ export function askedByGuard(g: Game) {
     guard.amount += ((step ? 1 : 0) - guard.amount) * Math.min(1, dt * 8);
     guard.phase += step * 4.4;
     const since = here ? t - here : -1;
+    Object.assign(guard.who.mouth, g.sound.mouth());
     guard.who.walk(guard.phase, guard.amount, since < 0 ? "point" : since < 0.9 ? "point" : "talk", g.clock);
     guard.who.head.rotation.y = 0;
     guard.who.root.position.set(guard.x, 0, guard.z);
     guard.who.root.rotation.y = guard.yaw;
     guard.fan.visible = false;
     if (t > 0.25) cue("speak");
-    if (since > 0.1) hold(g, (since - 0.1) / 0.55, (since - 1.5) / 0.6, -0.17, -0.1, 0.44);
+    // The card first, and once he has seen it, a good look at his face.
+    if (since > 0.1) hold(g, since < 2.9 ? (since - 0.1) / 0.55 : 1 - (since - 2.9) / 0.5, (since - 1.1) / 0.6, -0.17, -0.1, 0.44);
+    if (since > 3.4) g.card!.visible = false;
+    if (since > 2.7 && g.camera.fov > 33) {
+      g.camera.fov = 72 - 40 * ease((since - 2.7) / 1.6);
+      g.camera.updateProjectionMatrix();
+    }
     return false;
   }, () => {
+    Object.assign(guard.who.mouth, { open: 0, wide: 0, round: 0 });
     guard.fan.visible = true;
     g.own();
   });
@@ -354,6 +364,9 @@ export function breakIn(g: Game, picture: string[], card: Parameters<typeof draw
   const shown = () => g.guards.forEach((x) => (x.who.root.visible = x.fan.visible = !x.gone));
   shown();
   g.setCard(drawCard(card, agentId, true));
+  g.lights(false); // the cameras saw it in the dark, in green
+  const goggles = g.goggles;
+  g.goggles = true;
   let now = -1;
   return g.film((t, dt) => {
     if (t < total) {
@@ -382,6 +395,7 @@ export function breakIn(g: Game, picture: string[], card: Parameters<typeof draw
       now = shots.length;
       cue("vault");
       dark();
+      g.lights(true); // the job is done: PIA gives the building its light back
       g.sound.vault();
       agent.root.visible = g.card!.visible = false;
       g.doors.get(2)!.move(1);
@@ -402,6 +416,8 @@ export function breakIn(g: Game, picture: string[], card: Parameters<typeof draw
     return v > 6.6;
   }, () => {
     g.guards.forEach((x, i) => (x.gone = waiting[i]));
+    g.goggles = goggles;
+    g.lights(true, true);
     g.doors.forEach((d) => d.move(d.k));
     aim(g, inside.clone().setY(1.63), mesh.position.clone().setY(0.8), 72);
     sign(99);
@@ -416,6 +432,7 @@ export function fly(g: Game, stages: number, name: string, before = 3) {
   const cue = cues(g);
   const rocket = g.rocket!;
   const home = rocket.root.position.clone();
+  g.lights(true, true);
   g.makeSky().show(true);
   if (g.stars) g.stars.visible = false;
   rocket.split(stages);
@@ -450,6 +467,8 @@ export function fly(g: Game, stages: number, name: string, before = 3) {
     }
     if (t > over) cue("cutoff");
     if (t > over + 1.5) cue("orbit");
+    const now = rocket.release(t - over);
+    if (now) cue(now);
     if (t > over + ORBIT) cue("end");
 
     const auto = t < IGNITION + 2.6 ? "pad" : t < IGNITION + 7.5 ? "tower" : t < over ? "rocket" : "orbit";
@@ -465,9 +484,12 @@ export function fly(g: Game, stages: number, name: string, before = 3) {
       g.camera.lookAt(to);
       if (g.camera.fov !== 78) (g.camera.fov = 78), g.camera.updateProjectionMatrix();
     } else {
-      const a = 2.35 + (t - over) * 0.045;
-      const far = 17 - 3 * ease((t - over) / 6);
-      aim(g, middle.clone().add(V(Math.cos(a) * far * 0.8, far * 0.62, Math.sin(a) * far * 0.8)), middle.clone().add(V(0, 0.6, 0)), 58);
+      const a = 2.35 + Math.min(11, t - over) * 0.045 + Math.max(0, t - over - 11) * 0.008;
+      const near = ease((t - over - 1) / 5); // from the whole rocket to the satellite
+      const wings = ease((t - over - 6.2) / 4); // and closer still while the wings unfold
+      const far = 17 - 5.5 * near - 4.7 * wings;
+      const at = middle.clone().add(V(0, 0.6, 0)).lerp(rocket.satellite.centre, 0.72 * near + 0.24 * wings);
+      aim(g, at.clone().add(V(Math.cos(a) * far * 0.8, far * 0.62, Math.sin(a) * far * 0.8)), at, 58);
     }
     g.sky!.step(Math.max(0, height), f.share, g.camera.position);
     const flame = V(0, -1.6, 0).applyQuaternion(rocket.root.quaternion).add(rocket.root.position);
