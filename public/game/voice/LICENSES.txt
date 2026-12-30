@@ -1,4 +1,5 @@
 The voices in this folder are computer-made. No real person was recorded or imitated.
+The Arabic radio voices copy other computer-made takes of the same model, so that each person keeps one voice.
 Both sets were given radio and loudspeaker effects with ffmpeg afterwards.
 
 en/  Made with Kokoro-82M v0.19 (voices bf_emma, am_adam, am_michael, bm_lewis and bm_george), run with sherpa-onnx.

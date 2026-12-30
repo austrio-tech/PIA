@@ -16,7 +16,7 @@ export class World {
   constructor(level: Level, opened = 0) {
     this.level = level;
     for (let i = 1; i <= opened; i++) this.open.add(i);
-    this.desks = new Set([...level.terminals, level.final, ...(level.printer ? [level.printer] : [])].map((t) => `${t.x},${t.z}`));
+    this.desks = new Set([...level.terminals.filter((t) => !t.wrist), level.final, ...(level.printer ? [level.printer] : [])].map((t) => `${t.x},${t.z}`));
     level.checkpoints.forEach((start, room) => {
       const queue: Spot[] = [start];
       for (const at of queue) {

@@ -97,13 +97,18 @@ moving to the next group when one is busy; and a memory of the last 3 questions 
 ## The game (Play it)
 
 Missions with a level (`lib/game/levels.ts`; so far missions 01 and 02) get a **Play it** button on the dashboard, next to the
-download. It opens `/play/<slug>`: a first-person stealth game. The agent sneaks to each terminal, fixes that lock's part of
+download. It opens `/play/<slug>`: a first-person stealth game. The agent sneaks to each lock, fixes that lock's part of
 the real `main.py`, and the door opens. The last console runs `main.py`, plays the ending and logs the mission. No shooting.
 
 - **Mission 01** is a vault building, and training. Lock 1 prints the agent's own card (**I** shows it again). When caught, the agent shows
   the card and gets a warning. The ending replays the break-in on security cameras, then the vault opens.
 - **Mission 02** is a launch complex around a silo (`o` on the map). Each station that says GO adds its part to a 3D rocket with the student's
   own rocket name on it. The ending is the countdown and the flight to orbit (keys 1, 2 and 3 change the camera).
+- **Locks** are a terminal on a desk, or (`wrist: true`) the door itself, hacked with the screen on the agent's arm. Both are the same `Terminal.tsx`.
+- **HQ's radio:** only the player hears it. HQ explains the mission at the start and what waits in each next room; the agent answers. Subtitles always, **R** repeats.
+  The words are in `lib/i18n/radio.en.ts` and `radio.ar.ts` (line n plays when n locks are open).
+- **Difficulty:** Easy, Normal, Hard in the start and pause menu (`DIFFICULTY` in `levels.ts`): how fast the guards walk, how far and how soon they see, how far they
+  hear running, and on Hard no arrow. The Python, the tests and the points are the same.
 - The endings show no terminal text: dashboards show the student's own values from `main.py`. **Skip** works.
 - **Caught** = back to the entrance of the room the agent is in. Code and open doors are kept.
 - Same access rules, values and tests as the download, and the same debrief code. Opening it counts as a download.
@@ -112,7 +117,7 @@ the real `main.py`, and the door opens. The last console runs `main.py`, plays t
 - Code, open doors, the room and the card are saved in the browser (`localStorage`), not in the database: another computer starts fresh.
 - It needs a keyboard and a bigger screen; phones get a message instead.
 - **Graphics:** Low, Medium (default) or High, in the start and pause menu. A slow PC is turned down by itself. Effects, speed, costs and licences: `REALISM_PLAN.md`.
-- **Voices:** `public/game/voice/<en|ar>/<clip>.mp3`, recorded offline; the words (`play.voice` in `lib/i18n`) are always on screen too, so a missing
+- **Voices:** `public/game/voice/<en|ar>/<clip>.mp3`, recorded offline; the words (`play.voice` and `play.radio` in `lib/i18n`) are always on screen too, so a missing
   clip does no harm. English: Kokoro (Apache-2.0). Arabic: OmniVoice (CC-BY-NC), **to be replaced before the site has ads or fees**.
 
 Files in `lib/game/`:
@@ -122,11 +127,13 @@ Files in `lib/game/`:
   `liftoff`, `orbit`...); `PlayMission.tsx` listens and adds the voice, the words and the dashboards (`Dashboards.tsx`).
 - `look.ts` effects and quality; `haze.ts` hot air; `textures.ts` surfaces (photographs in `public/game/look`, CC0); `people.ts`, `rocket.ts`,
   `sky.ts` (the flight's world), `card.ts` (the card and the boards on the big screen), `sound.ts`.
+- `wrist.ts` the agent's arm and its small screen, in 3D; the screen with the code on it is HTML (`wrist.css`).
 - `python.ts` talks to the worker in `public/game/`, where `kit.py` runs the tests and `main.py`; `mainFile.ts` cuts `main.py` into locks.
 
 To add a level:
 
-1. Add an entry in `levels.ts` and one in `play.levels` of both `lib/i18n` files. `training` and `printer` (the card) are optional.
+1. Add an entry in `levels.ts`, one in `play.levels` of both `lib/i18n` files, and 8 radio dialogues in both `radio` files (then record them).
+   A `wrist` lock's x and z are its door, `face` is the side the agent comes from. `training` and `printer` (the card) are optional.
 2. Its `main.py` needs `LOCK n` or `STATION n` headers (another word: add it in `mainFile.ts` and `Terminal.tsx`); a `STEP 0` belongs to terminal 1.
 3. Give it an ending: a film in `films.ts`, its dashboards, and a branch in `finale()` in `PlayMission.tsx`. Today a level with a `rocket` flies, and
    any other level gets mission 01's break-in, which only fits that map.

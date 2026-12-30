@@ -1,0 +1,28 @@
+guard-1.glb, guard-2.glb, guard-3.glb, agent.glb
+
+Made from the Microsoft Rocketbox avatar library: https://github.com/microsoft/Microsoft-Rocketbox
+Avatars Security_Male_01, Police_Male_01, Police_Male_04 and Police_Male_02; movements m_walk_neutral, m_idle_neutral_01 and m_gestic_talk_neutral_01.
+Changed: turned, scaled and packed into one file per person; pistols, helmet, flag, police badges and "S.W.A.T." signs taken out;
+a pale strip added on the back; uniform cloth made grey so that the game can colour it; new arm poses.
+
+MIT License
+
+Copyright (c) 2020 Microsoft
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -2,6 +2,8 @@
 // `npm run typecheck` fails when one is missing; `npm run check:i18n` checks the rest).
 // **bold** and `code` work where a page shows the text with <Rich>. The Admin page and the emails are English only.
 
+import { radio } from "./radio.en.ts";
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 export const en = {
@@ -386,7 +388,7 @@ export const en = {
         brief: [
           "It's past midnight, and the vault building is dark. Seven locks stand between you and the vault, and every one of them runs on Python.",
           "This is your **training**. Get caught here and you only get a warning. In a real mission it could cost you your life.",
-          "Sneak from terminal to terminal. At each one, fix that part of your own `main.py`. When the code is right, the building obeys.",
+          "Sneak from lock to lock. Some have a terminal, others you hack with the screen on your arm. Each time, fix that part of your own `main.py`. When the code is right, the building obeys.",
         ],
         start: "Enter the building",
         canvasLabel: "The game: a dark building seen through your eyes",
@@ -394,7 +396,7 @@ export const en = {
           "Reach the first terminal and get your agent ID",
           "Find the terminal that controls the laser grid",
           "Slip past the camera to the type scanner",
-          "Get to the keypad terminal",
+          "Reach the keypad door and hack it",
           "Reach the fuse box with the swapped wires",
           "Get into the guards' roster",
           "Cross the hall to the vault's key reader",
@@ -427,11 +429,11 @@ export const en = {
         goals: [
           "Reach the fuel station and name your rocket",
           "Get to the radio dish at the glass",
-          "Find the crew's ready lights",
+          "Hack the door to the crew's ready lights",
           "Reach the staging panel at the silo",
-          "Get to the countdown clock",
+          "Hack the laser door's countdown clock",
           "Slip past the camera to the safety station",
-          "Reach the navigation station",
+          "Hack the last door: it wants the navigation code",
           "All stations are GO. Use the launch console",
         ],
         locks: (n: number, all: number) => `${n} of ${all} stations GO`,
@@ -457,10 +459,10 @@ export const en = {
       "**Doorways are safe.** Nobody sees you there, so stop and watch the guards before you go.",
       "**Walk, don't run**, when a guard is near: they hear running feet.",
       "**Caught?** You're back at the door of the room you were in. Your code is never lost.",
-      "**Take your time at a terminal.** Nobody moves while it's open.",
+      "**Take your time with the code.** Nobody moves while a terminal or your arm screen is open.",
     ],
     keysTitle: "Controls",
-    keys: { move: "move", look: "look around", turn: "turn", use: "use a terminal", crouch: "crouch", run: "run (loud)", pause: "pause" },
+    keys: { move: "move", look: "look around", turn: "turn", use: "use a terminal", crouch: "crouch", run: "run (loud)", again: "hear HQ again", pause: "pause" },
     mouse: "Mouse",
     resume: "Continue",
     startOver: "Start over from the first door",
@@ -475,6 +477,7 @@ export const en = {
     crashed: "The game couldn't start. Reload the page, or download the mission instead.",
     metres: (n: number) => `${n} m`,
     useIt: "Use the terminal",
+    hackIt: "Hack the door",
     crouching: "Crouching",
     hidden: "Hidden",
     noticed: "They noticed something",
@@ -514,6 +517,16 @@ export const en = {
     saveWhy: "It's the same file as in the download, so you can keep it and run it on your own computer.",
     again: "Play again",
     editorLabel: "Code editor for main.py. Press Escape, then Tab, to leave it.",
+    wrist: { title: "Wrist unit", code: "Code", door: (n: number) => `Door ${n}`, link: "Linked to the door" },
+    level: {
+      title: "Difficulty", easy: "Easy", normal: "Normal", hard: "Hard",
+      about: {
+        easy: "Guards are slower and see less, and it takes them longer to notice you.",
+        normal: "The way the building was meant to be guarded.",
+        hard: "Guards are faster, see further and notice you sooner. No arrow shows you the way.",
+      },
+      same: "The Python tasks and your points stay the same.",
+    },
     quality: { title: "Graphics", low: "Low", medium: "Medium", high: "High" },
     card: {
       take: "Take the card",
@@ -529,6 +542,8 @@ export const en = {
     },
     // Spoken in the game too: public/game/voice, made by _instructor/game_lab/voices. {name} is only shown, never spoken.
     // After changing one of these, record it again.
+    radio,
+    me: "You",
     voice: {
       hq: "HQ",
       card: "Identity confirmed. Here is your training card, agent{name}. Don't lose it.",

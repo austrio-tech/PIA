@@ -9,9 +9,16 @@ export const CELL = 2;
 
 export type Spot = { x: number; z: number };
 export type Dir = "n" | "s" | "e" | "w";
-export type Terminal = Spot & { lock: number; face: Dir }; // face: the side the agent stands on
+export type Terminal = Spot & { lock: number; face: Dir; wrist?: boolean }; // face: the side the agent stands on; wrist: no desk, the door itself (x, z) is hacked with the arm screen
 // A round starts at path[0], also after a catch. Start and direction were picked with _instructor/game_lab/play_test/search.mjs, so that leaving the door soon mostly works.
 export type Guard = { path: Spot[]; speed?: number; leavesAfter?: number; leavesTo?: Spot };
+/** How well the building is guarded, against "normal". It never touches the Python tasks or the points. */
+export const DIFFICULTY = {
+  easy: { speed: 0.82, sight: 0.8, notice: 0.6, hears: 4.5, compass: true },
+  normal: { speed: 1, sight: 1, notice: 1, hears: 6.5, compass: true },
+  hard: { speed: 1.18, sight: 1.15, notice: 1.45, hears: 9, compass: false },
+};
+export type Difficulty = keyof typeof DIFFICULTY;
 export type Camera = Spot & { yaw: number; sweep: number; offAfter?: number };
 export type DoorKind = "slide" | "laser" | "vault" | "blast";
 /** The parts of the rocket in the silo, and what each station that says GO adds to it. */
@@ -82,10 +89,10 @@ const VAULT: Level = {
   terminals: [
     { lock: 1, x: 7, z: 15, face: "s" },
     { lock: 2, x: 15, z: 15, face: "s" },
-    { lock: 3, x: 26, z: 20, face: "n" },
-    { lock: 4, x: 19, z: 8, face: "s" },
+    { lock: 3, x: 24, z: 14, face: "s", wrist: true },
+    { lock: 4, x: 18, z: 10, face: "e", wrist: true },
     { lock: 5, x: 10, z: 13, face: "n" },
-    { lock: 6, x: 1, z: 13, face: "n" },
+    { lock: 6, x: 3, z: 7, face: "s", wrist: true },
     { lock: 7, x: 17, z: 6, face: "n" },
   ],
   final: { lock: 0, x: 23, z: 3, face: "w" },
@@ -96,12 +103,12 @@ const VAULT: Level = {
     { path: [{ x: 14, z: 17 }, { x: 14, z: 20 }, { x: 17, z: 20 }, { x: 17, z: 17 }] },
     { path: [{ x: 20, z: 10 }, { x: 20, z: 8 }, { x: 26, z: 8 }, { x: 26, z: 10 }] },
     { path: [{ x: 11, z: 8 }, { x: 11, z: 13 }, { x: 15, z: 13 }, { x: 15, z: 8 }] },
-    { path: [{ x: 2, z: 10 }, { x: 2, z: 8 }, { x: 7, z: 8 }, { x: 7, z: 10 }], leavesAfter: 6, leavesTo: { x: 10, z: 11 } },
+    { path: [{ x: 7, z: 8 }, { x: 2, z: 8 }, { x: 2, z: 10 }, { x: 7, z: 10 }], leavesAfter: 6, leavesTo: { x: 10, z: 11 } },
     { path: [{ x: 10, z: 6 }, { x: 10, z: 1 }, { x: 5, z: 1 }, { x: 5, z: 6 }] },
     { path: [{ x: 14, z: 1 }, { x: 14, z: 5 }, { x: 17, z: 5 }, { x: 17, z: 1 }], speed: 1.05 },
   ],
   cameras: [
-    { x: 19, z: 15, yaw: S + 0.95, sweep: 0.5, offAfter: 3 }, // looks south-east over the crates, until lock 3 is open
+    { x: 26, z: 15, yaw: S - 0.6, sweep: 0.8, offAfter: 3 }, // looks south-west over the crates, until lock 3 is open
     { x: 1, z: 1, yaw: S + 0.75, sweep: 0.55 }, // looks south-east down the hall
   ],
   lamps: [
@@ -161,11 +168,11 @@ const LAUNCH: Level = {
   terminals: [
     { lock: 1, x: 5, z: 20, face: "n" },
     { lock: 2, x: 14, z: 13, face: "s" }, // 2, 4 and 6 stand at the glass, with the rocket behind them
-    { lock: 3, x: 20, z: 15, face: "s" },
+    { lock: 3, x: 24, z: 14, face: "s", wrist: true },
     { lock: 4, x: 17, z: 11, face: "e" },
-    { lock: 5, x: 26, z: 2, face: "w" },
+    { lock: 5, x: 18, z: 3, face: "e", wrist: true },
     { lock: 6, x: 13, z: 8, face: "n" },
-    { lock: 7, x: 1, z: 1, face: "s" },
+    { lock: 7, x: 2, z: 7, face: "n", wrist: true },
   ],
   final: { lock: 0, x: 3, z: 10, face: "e" },
   screen: { x: 1, z: 10, face: "e", width: 7.2, height: 3.1 },

@@ -29,7 +29,7 @@ Tiers: **low**, **medium** (the default) and **high** are the player's Graphics 
 | 3 | Light from the surroundings | Steel, paint and glass reflect a soft room. The room is made in code (`RoomEnvironment`), so there is nothing to download | `Finish` constructor in `look.ts`, strength 0.32 | Medium, high. Low gets a little more plain light instead |
 | 4 | Photographed surfaces | Colour, bumps and roughness from real plaster, concrete, steel and wood. Wall, floor, ceiling and door colours are still painted in code, with the photograph worked in. The crates use the wood photograph itself | `loadLook()`, `photo()`, `picture()` in `textures.ts`; `mats` in `build()`; vault door in `door()` | All |
 | 5 | Crates with real shape | Planks set back in a frame of beams, instead of a plain box | `crateShape()` in `engine.ts` | All, if the photographs load |
-| 6 | Better people | Smooth bodies, faces, hands, woven cloth, and poses for talking, pointing and showing a card | `makePerson()` in `people.ts`; `weave()` in `textures.ts` | All |
+| 6 | Real people | Scanned-looking men with bones, real uniforms and motion-captured walking and talking, from Microsoft Rocketbox (MIT). Meta's human model (MHR) was checked: free to use, but a bare body without clothes, hair or movements. If the files don't load, the older figures made in code are used | `people.ts`, `public/game/people/`; made by `_instructor/game_lab/people/` | All |
 | 7 | Soft-edged torch shadows | Walls, doors, crates and pillars stop the torchlight. Low: 1 torch, 512 px shadow map, guards cast no shadow. Medium: 1 torch, 1024 px, guards cast shadows. High: 2 torches | `torches` and `setQuality()` in `engine.ts` | All |
 | 8 | Torch beams in the air | A see-through cone that ends where it meets a wall, floor or ceiling. High shows two beams, the others one | `beam()` and `shine()` in `engine.ts` | All |
 | 9 | Shadow in corners | Ambient occlusion with N8AO, radius 0.9 m, half size. Tried on Medium and taken out: it cost 9 of 31 frames a second | `set()` in `look.ts` | High |
@@ -111,11 +111,12 @@ Everything is served from the site, except Python itself. Sizes are the files as
 | Metal plate | `steel-color`, `steel-normal`, `steel-rough` | 30 + 11 + 20 KB = 61 KB | CC0, Poly Haven |
 | Wood planks | `wood-color`, `wood-normal`, `wood-rough` | 88 + 80 + 16 KB = 184 KB | CC0, Poly Haven |
 | **All surfaces** | 12 WebP files | **1,009 KB** | Links in `LICENSES.txt` |
-| English voices | `public/game/voice/en/` | 383 KB | Kokoro, Apache-2.0 |
-| Arabic voices | `public/game/voice/ar/` | 413 KB | OmniVoice, CC-BY-NC: replace before the site has ads or fees |
+| People: three guards and the agent | `public/game/people/*.glb` | 2.5 MB | Microsoft Rocketbox, MIT: keep `LICENSES.txt` with them |
+| English voices | `public/game/voice/en/` | 1.6 MB | Kokoro, Apache-2.0 |
+| Arabic voices | `public/game/voice/ar/` | 1.8 MB | OmniVoice, CC-BY-NC: replace before the site has ads or fees |
 
 - All 12 surface files load on every setting, Low too. If one is missing, the game uses only the painted surfaces.
-- No downloads for the reflections, sky, smoke, flames, people, rocket, card or sound effects: they are made in code.
+- No downloads for the reflections, sky, smoke, flames, the agent's arm, rocket, card or sound effects: they are made in code.
 - Libraries: three 0.185.1 (MIT), postprocessing 6.39.6 (Zlib), n8ao 2.1.2 (CC0). Loaded only on the play page.
 - Python (Pyodide, about 9 MB, from the jsdelivr CDN the first time) was there before this work.
 
@@ -131,6 +132,8 @@ can't be compared one to one with the numbers from before.
 | Mission 02, silo glass: frames per second | 31.5 | 60 | 32-47 | 18 |
 | Mission 02, silo glass: draw calls | 222 | 161 | 181 | not measured again |
 
+- With the real people, the arm screen and the radio (2026-12-29): Medium 50 (mission 01) and 54 (mission 02 at the glass), 75 and 168 draw calls. No measurable cost.
+- Fixed then: after each catch a second drawing loop kept running, so the game got slower and slower (17 ms a picture, 175 after six catches). Now it stays the same.
 - 60 is the screen's own limit. The PC had other programs open, so numbers move by some 10 frames from run to run.
 - **High is for a PC with a real graphics card.** On the test PC it is too slow, and the game turns itself down.
 - **Medium in mission 02 is below the goal at the glass** in some runs: it looks at the whole silo and the rocket at once. Low is there for that.

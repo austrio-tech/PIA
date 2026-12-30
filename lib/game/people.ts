@@ -1,17 +1,247 @@
-// The people: guards, and the agent when a camera watches them. Smooth shapes on joints, with a walk and a few poses.
+// The people: guards, and the agent when a camera watches them. Real scanned-looking men with bones (public/game/people/, made by
+// _instructor/game_lab/people). If those files can't be loaded, everyone is a smooth figure made in code instead.
 
 import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { clone } from "three/addons/utils/SkeletonUtils.js";
 import { weave } from "./textures.ts";
 
 const SKIN = [0xc68e64, 0x8d5a3a, 0xe0b08c, 0x6f4630, 0xb27b52, 0xd49c74];
 const UNIFORM = [0x33476a, 0x41514a, 0x514158];
 
-export type Pose = "walk" | "talk" | "show" | "point";
+export type Pose = "walk" | "talk" | "show" | "point" | "hack";
 export type Person = {
   root: THREE.Group; head: THREE.Group; hand: THREE.Group; // hand: the left one, free to hold a card
   walk(phase: number, amount: number, pose?: Pose, clock?: number): void;
 };
+
+// ---------------------------------------------------------------- real people
+
+type Move = { from: number; n: number; place?: number[][] }; // which pictures of the movement table; place: where the hips are
+type Extras = { bones: string[]; moves: Record<"walk" | "idle" | "talk" | "show" | "point" | "hack", Move>; turns: string; hand: number[]; torch?: number[]; screen?: number[] };
+type Model = {
+  scene: THREE.Object3D; bones: string[]; moves: Extras["moves"]; turns: Float32Array; // turns: four numbers per bone, picture after picture
+  material: THREE.MeshStandardMaterial; dressed: Map<number, THREE.Material>;
+  left: number[]; right: number[]; up: number[]; jaw: number; jawAxis: THREE.Vector3;
+};
+
+const FILES = ["guard-1", "guard-2", "guard-3", "agent"];
+const IDLE_SECS = 11.7, TALK_SECS = 12;
+let models: Model[] | null = null;
+let loading: Promise<void> | null = null;
+
+/** Fetches the people, once. Call it before makePerson(). It never fails: without the files makePerson() uses the simple figures. */
+export function loadPeople(): Promise<void> {
+  return (loading ??= (async () => {
+    try {
+      const loader = new GLTFLoader();
+      models = await Promise.all(FILES.map(async (f) => prepare((await loader.loadAsync(`/game/people/${f}.glb`)).scene)));
+    } catch (e) {
+      console.warn("[game] simple people only:", e);
+      loading = null; // the next visit may try again
+    }
+  })());
+}
+
+function prepare(scene: THREE.Object3D): Model {
+  const x = scene.userData as Extras;
+  scene.userData = {};
+  const bytes = Uint8Array.from(atob(x.turns), (c) => c.charCodeAt(0));
+  const turns = Float32Array.from(new Int16Array(bytes.buffer), (n) => n / 32767);
+  scene.updateMatrixWorld(true);
+  const bone = (n: string) => scene.getObjectByName("Bip01_" + n)!;
+  const place = (o: THREE.Object3D, on: THREE.Object3D, [px, py, pz, qx, qy, qz, qw]: number[]) => {
+    o.position.set(px, py, pz);
+    o.quaternion.set(qx, qy, qz, qw);
+    on.add(o);
+  };
+
+  // The head hangs on a joint that is straight when the neck is: turning that joint looks around, on top of what the bones do.
+  const [neck, head] = [bone("Neck"), bone("Head")];
+  const tilt = neck.getWorldQuaternion(new THREE.Quaternion());
+  const straight = new THREE.Group();
+  const joint = new THREE.Group();
+  joint.name = "look";
+  straight.position.copy(head.position);
+  straight.quaternion.copy(tilt).invert();
+  neck.add(straight.add(joint.add(head)));
+  head.position.set(0, 0, 0);
+  const b = x.bones.indexOf("Bip01_Head");
+  const q = new THREE.Quaternion();
+  for (let i = b * 4; i < turns.length; i += x.bones.length * 4) q.fromArray(turns, i).premultiply(tilt).toArray(turns, i);
+
+  const palm = new THREE.Group();
+  palm.name = "palm";
+  place(palm, bone("L_Hand"), x.hand);
+  if (x.torch) place(torch(), bone("R_Hand"), x.torch);
+  if (x.screen) place(armScreen(), bone("L_Forearm"), x.screen);
+
+  let material!: THREE.MeshStandardMaterial;
+  scene.traverse((o) => {
+    const m = o as THREE.SkinnedMesh;
+    if (!m.isMesh) return;
+    m.castShadow = m.receiveShadow = true;
+    if (!m.isSkinnedMesh) return;
+    material = m.material as THREE.MeshStandardMaterial;
+    m.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.15); // holds every pose, so it never has to be worked out again
+  });
+  material.metalnessMap = null;
+  for (const t of [material.map, material.normalMap, material.roughnessMap]) t!.anisotropy = 4;
+  const jaw = x.bones.indexOf("Bip01_MJaw");
+  const jawAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(bone("MJaw").getWorldQuaternion(new THREE.Quaternion()).invert());
+  const some = (r: RegExp) => x.bones.flatMap((n, i) => (r.test(n) ? [i] : []));
+  const arm = "(Clavicle|UpperArm|Forearm|Hand|Finger)";
+  return { scene, bones: x.bones, moves: x.moves, turns, material, dressed: new Map(), left: some(RegExp(`_L_${arm}`)), right: some(RegExp(`_R_${arm}`)), up: some(/_(Neck|Head)$/), jaw, jawAxis };
+}
+
+/** The cloth in the pictures is grey, and marked in the red part of the roughness picture: here it gets its colour. */
+function dress(m: Model, color: number) {
+  let done = m.dressed.get(color);
+  if (!done) {
+    const mat = m.material.clone();
+    const tint = { value: new THREE.Color(color) };
+    const grey = tint.value.r * 0.3 + tint.value.g * 0.59 + tint.value.b * 0.11;
+    tint.value.lerp(new THREE.Color(grey, grey, grey), 0.3).multiplyScalar(3.4); // washed a few times; the grey in the picture is 0.21 in light
+    mat.onBeforeCompile = (s) => {
+      s.uniforms.tint = tint;
+      s.fragmentShader = s.fragmentShader
+        .replace("void main() {", "uniform vec3 tint;\nvoid main() {")
+        .replace("#include <map_fragment>", "#include <map_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, min(diffuseColor.rgb * tint, 1.0), texture2D(roughnessMap, vRoughnessMapUv).r);");
+    };
+    mat.customProgramCacheKey = () => "people";
+    m.dressed.set(color, (done = mat));
+  }
+  return done;
+}
+
+const painted = (g: THREE.BufferGeometry, color: number) => {
+  const c = new THREE.Color(color);
+  const n = g.attributes.position.count;
+  g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: n * 3 }, (_, k) => [c.r, c.g, c.b][k % 3]), 3));
+  return g.index ? g.toNonIndexed() : g;
+};
+
+/** A hand torch. Its glass is at 0, and it shines along -z. */
+function torch() {
+  const tube = (front: number, back: number, from: number, to: number, color: number) =>
+    painted(new THREE.CylinderGeometry(back, front, to - from, 18).rotateX(Math.PI / 2).translate(0, 0, (from + to) / 2), color);
+  const body = new THREE.Mesh(
+    mergeGeometries([
+      tube(0.026, 0.026, 0.001, 0.03, 0x1b1e22), tube(0.026, 0.0165, 0.03, 0.055, 0x1b1e22), tube(0.0165, 0.0165, 0.055, 0.29, 0x24282d),
+      tube(0.0185, 0.0185, 0.29, 0.305, 0x15171a), tube(0.0272, 0.0272, 0.012, 0.018, 0x5a626b),
+    ]),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.25 }),
+  );
+  const glass = new THREE.Mesh(new THREE.CircleGeometry(0.0225, 20).rotateY(Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c9).multiplyScalar(1.6) }));
+  return new THREE.Group().add(body, glass);
+}
+
+/** The small screen on the agent's left arm: x runs along the arm to the hand, z out of the glass. */
+function armScreen() {
+  const strap = (x: number) => painted(new THREE.TorusGeometry(0.047, 0.006, 6, 24).scale(1, 1, 2.6).rotateY(Math.PI / 2).translate(x, 0, 0), 0x0c0d0f);
+  const body = new THREE.Mesh(
+    mergeGeometries([painted(new RoundedBoxGeometry(0.132, 0.078, 0.02, 3, 0.007).translate(0, 0, 0.055), 0x15181c), strap(-0.045), strap(0.045)]),
+    new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 }),
+  );
+  const c = document.createElement("canvas");
+  [c.width, c.height] = [192, 112];
+  const g = c.getContext("2d")!;
+  g.fillStyle = "#04211f";
+  g.fillRect(0, 0, 192, 112);
+  g.fillStyle = "#0f5f58";
+  g.fillRect(0, 0, 192, 16);
+  g.fillStyle = "#59ffe0";
+  [96, 130, 62, 112, 84].forEach((w, i) => g.fillRect(10 + (i % 3 === 2 ? 14 : 0), 28 + i * 14, w, 6));
+  g.fillRect(150, 88, 30, 14);
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.114, 0.062).translate(0, 0, 0.0655), new THREE.MeshBasicMaterial({ map }));
+  return new THREE.Group().add(body, glass);
+}
+
+function realPerson(m: Model, i: number, color: number, agent: boolean): Person {
+  const root = new THREE.Group();
+  const body = clone(m.scene);
+  root.add(body);
+  body.traverse((o) => {
+    const s = o as THREE.SkinnedMesh;
+    if (s.isSkinnedMesh) s.material = dress(m, color);
+  });
+  const bones = m.bones.map((n) => body.getObjectByName(n)!);
+  const [head, hand] = [body.getObjectByName("look") as THREE.Group, body.getObjectByName("palm") as THREE.Group];
+  const { turns, moves } = m;
+  const size = bones.length * 4;
+  const now = new Float32Array(size), other = new Float32Array(size), held = new Float32Array(size), want = new Float32Array(size);
+  const nod = new THREE.Quaternion();
+
+  /** Mixes b into a, bone by bone, the short way round. */
+  const mix = (a: Float32Array, b: Float32Array, t: number, only?: number[]) => {
+    for (let n = 0, end = only ? only.length : bones.length; n < end; n++) {
+      const j = (only ? only[n] : n) * 4;
+      const u = a[j] * b[j] + a[j + 1] * b[j + 1] + a[j + 2] * b[j + 2] + a[j + 3] * b[j + 3] < 0 ? -t : t;
+      const [x, y, z, w] = [a[j] * (1 - t) + b[j] * u, a[j + 1] * (1 - t) + b[j + 1] * u, a[j + 2] * (1 - t) + b[j + 2] * u, a[j + 3] * (1 - t) + b[j + 3] * u];
+      const l = 1 / Math.sqrt(x * x + y * y + z * z + w * w);
+      (a[j] = x * l), (a[j + 1] = y * l), (a[j + 2] = z * l), (a[j + 3] = w * l);
+    }
+  };
+  /** The pose at k (0..1) of a movement, between its two nearest pictures. */
+  const pick = (out: Float32Array, move: Move, k: number) => {
+    const f = (k - Math.floor(k)) * move.n;
+    const [one, two] = [Math.floor(f) % move.n, (Math.floor(f) + 1) % move.n];
+    const [p, q] = [(move.from + one) * size, (move.from + two) * size];
+    const t = f - Math.floor(f);
+    for (let j = 0; j < size; j++) out[j] = turns[p + j] * (1 - t) + turns[q + j] * t;
+    return [one, two, t] as const;
+  };
+  const place = (move: Move, [one, two, t]: readonly [number, number, number], axis: number) => move.place![one][axis] * (1 - t) + move.place![two][axis] * t;
+
+  let k = 0; // goes to 1 while a pose is held
+  let last: Pose = "walk";
+  return {
+    root,
+    head,
+    hand,
+    walk(phase, amount, pose = "walk", clock = 0) {
+      const a = Math.max(0, Math.min(1, amount));
+      const s = pick(now, moves.idle, (clock + i * 2.9) / IDLE_SECS);
+      const w = pick(other, moves.walk, phase / (Math.PI * 2));
+      mix(now, other, a);
+      bones[0].position.set(...([0, 1, 2].map((n) => place(moves.idle, s, n) * (1 - a) + place(moves.walk, w, n) * a) as [number, number, number]));
+
+      if (pose !== "walk") last = pose;
+      k += ((pose === "walk" ? 0 : 1) - k) * 0.12;
+      let speak = 0;
+      if (last !== "walk" && k > 0.005) {
+        if (last === "talk") {
+          // There and back again, so that it never jumps.
+          pick(want, moves.talk, 0.01 + 0.97 * Math.abs(((clock / TALK_SECS + i * 0.37) % 2) - 1));
+          speak = k * Math.max(0, 0.35 + 0.4 * Math.sin(clock * 11.3) + 0.35 * Math.sin(clock * 17.9 + 1));
+        } else pick(want, moves[last], last === "hack" ? 0.25 + 0.2 * Math.sin(clock * 9) * Math.sin(clock * 3.1) : 0);
+        const both = last === "hack" || (agent && last === "talk");
+        if (k < 0.13) held.set(pose === "walk" ? held : want);
+        for (const part of both ? [m.left, m.right] : [m.left]) {
+          mix(held, want, 0.2, part);
+          mix(now, held, k, part);
+        }
+        if (last === "hack") mix(now, want, k, m.up);
+      }
+      for (let n = 0; n < bones.length; n++) bones[n].quaternion.fromArray(now, n * 4);
+      if (speak) bones[m.jaw].quaternion.multiply(nod.setFromAxisAngle(m.jawAxis, -0.13 * speak));
+    },
+  };
+}
+
+/** Someone for the game: a guard, or the agent. Real if loadPeople() has finished. */
+export function makePerson(i: number, uniforms = UNIFORM, agent = false): Person {
+  if (!models) return simplePerson(i, uniforms, agent);
+  if (agent) return realPerson(models[3], i, 0x1d2127, true);
+  // Every third guard has the same face, but then in another colour.
+  return realPerson(models[i % 3], i, uniforms[(i + Math.floor(i / 3)) % uniforms.length], false);
+}
+
+// ---------------------------------------------------------------- simple people, made in code
 
 let fabric: THREE.MeshStandardMaterial | null = null;
 
@@ -40,7 +270,7 @@ function bake(joint: THREE.Object3D, material: THREE.Material) {
   joint.add(whole);
 }
 
-export function makePerson(i: number, uniforms = UNIFORM, agent = false): Person {
+function simplePerson(i: number, uniforms: number[], agent: boolean): Person {
   const mat = (color: number, roughness = 0.8, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
   const skin = mat(SKIN[i % SKIN.length], 0.6);
   const cloth = mat(agent ? 0x1d2127 : uniforms[i % uniforms.length], 0.9);
@@ -165,7 +395,7 @@ export function makePerson(i: number, uniforms = UNIFORM, agent = false): Person
       arms[1].shoulder.rotation.x = agent ? -s * 0.45 * amount : 0.35 - s * 0.08 * amount; // a guard holds the torch out
       arms[1].elbow.rotation.x = agent ? 0.18 + 0.25 * amount : 1.0;
       const beat = Math.sin(clock * 5.1) * 0.5 + Math.sin(clock * 3.3) * 0.5;
-      const free = last === "show" ? [1.12, 0.62] : last === "point" ? [1.5, 0.08] : [0.55 + beat * 0.16, 1.35 + beat * 0.3];
+      const free = last === "show" ? [1.12, 0.62] : last === "point" ? [1.5, 0.08] : last === "hack" ? [0.75, 1.45] : [0.55 + beat * 0.16, 1.35 + beat * 0.3];
       arms[0].shoulder.rotation.x += (free[0] - arms[0].shoulder.rotation.x) * k;
       arms[0].elbow.rotation.x += (free[1] - arms[0].elbow.rotation.x) * k;
       arms[0].shoulder.rotation.z = -0.09 + (last === "talk" ? -0.16 : 0.22) * k;

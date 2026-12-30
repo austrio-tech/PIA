@@ -10,14 +10,14 @@ import { Rich } from "@/components/Markdown.tsx";
 import type { Lang } from "@/lib/i18n/index.ts";
 import { type Card, cardFrom, drawBoard, drawCard, type Row } from "@/lib/game/card.ts";
 import type { Game, GameEvent } from "@/lib/game/engine.ts";
-import { levelFor } from "@/lib/game/levels.ts";
+import { type Difficulty, levelFor } from "@/lib/game/levels.ts";
 import type { Quality } from "@/lib/game/look.ts";
 import { partsOf } from "@/lib/game/mainFile.ts";
 import { type Ending, type Facts, PythonRunner } from "@/lib/game/python.ts";
 import { FlightDeck, FlightLog, Replay } from "./Dashboards.tsx";
 import { Terminal, type GuidePart } from "./Terminal.tsx";
 
-type Phase = "brief" | "play" | "paused" | "terminal" | "card" | "caught" | "finale" | "done";
+type Phase = "brief" | "play" | "paused" | "hack" | "terminal" | "card" | "caught" | "finale" | "done";
 type Films = typeof import("@/lib/game/films.ts");
 type Saved = { base: string; main: string; opened: number; room?: number; card?: Card };
 type Voice = "card" | "guard1" | "guard2" | "camera1" | "camera2" | "vault" | "go" | "liftoff" | "stage" | "orbit";
@@ -25,6 +25,7 @@ type BoardRow = Omit<Row, "name">;
 type BoardBig = Parameters<typeof drawBoard>[4];
 type Said = { who: string; text: string };
 const QUALITY_KEY = "pia_play_graphics";
+const LEVEL_KEY = "pia_play_difficulty";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** A short mark of main.py as issued: saved code is only used with the copy it was written for. */
@@ -92,6 +93,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const [caught, setCaught] = useState<{ by: "guard" | "camera"; feed: boolean } | null>(null);
   const [held, setHeld] = useState(false); // the card is out of the printer, or up in front of the agent
   const [quality, setQuality] = useState<Quality>("medium");
+  const [difficulty, setDifficulty] = useState<Difficulty>("normal");
+  const [ear, setEar] = useState<Said | null>(null); // the radio: HQ, and what the agent answers
   const [ending, setEnding] = useState<Ending | null>(null);
   const [shot, setShot] = useState(-1);
   const [flight, setFlight] = useState<{ t: number; cam: string } | null>(null);
@@ -136,6 +139,9 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     const wanted = localStorage.getItem(QUALITY_KEY);
     const graphics: Quality = wanted === "low" || wanted === "high" ? wanted : "medium";
     setQuality(graphics);
+    const chosen = localStorage.getItem(LEVEL_KEY);
+    const guarded: Difficulty = chosen === "easy" || chosen === "hard" ? chosen : "normal";
+    setDifficulty(guarded);
     if (saved) save(saved.main, from);
     const runner = new PythonRunner(files);
     python.current = runner;
@@ -162,17 +168,20 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       } else if (e.type === "use") {
         game.current?.pause();
         setLock(e.lock);
-        setPhase("terminal");
+        if (level.terminals.some((x) => x.lock === e.lock && x.wrist)) {
+          setPhase("hack");
+          void films.current!.raiseArm(game.current!, e.lock).then(() => phaseRef.current === "hack" && setPhase("terminal"));
+        } else setPhase("terminal");
       }
     };
-    Promise.all([import("@/lib/game/engine.ts"), import("@/lib/game/films.ts"), import("@/lib/game/textures.ts").then((x) => x.loadLook())])
+    Promise.all([import("@/lib/game/engine.ts"), import("@/lib/game/films.ts"), import("@/lib/game/textures.ts").then((x) => x.loadLook()), import("@/lib/game/people.ts").then((x) => x.loadPeople())])
       .then(([{ Game }, scenes, look]) => {
         if (gone) return;
         films.current = scenes;
         const probe = document.createElement("canvas").getContext("webgl2");
         if (!probe) return setBroken("noGraphics");
         probe.getExtension("WEBGL_lose_context")?.loseContext();
-        game.current = new Game(canvas.current!, level, from, onEvent, { quality: graphics, room: roomRef.current, look });
+        game.current = new Game(canvas.current!, level, from, onEvent, { quality: graphics, difficulty: guarded, room: roomRef.current, look });
         if (cardRef.current) game.current.setCard(drawCard(cardRef.current, agentId));
         if (process.env.NEXT_PUBLIC_GAME_PEEK) Object.assign(window, { __game: game.current, __films: scenes });
         return game.current.warm().then(() => gone || setLoaded(true));
@@ -195,12 +204,55 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     if (loaded) game.current?.nameRocket(rocketName.slice(0, 9));
   }, [loaded, rocketName]);
 
+  // The radio in the agent's ear: HQ says what is coming, the agent answers. Nobody else hears it, and the game goes on meanwhile.
+  const talk = useRef(0); // which conversation is going on: a newer one, or leaving the game, ends it
+  const heard = useRef(-1);
+  const radio = useCallback(async (n: number) => {
+    const mine = ++talk.current;
+    const lines = p.radio[slug as keyof typeof p.radio]?.[n];
+    const on = () => talk.current === mine && phaseRef.current === "play";
+    heard.current = n;
+    await sleep(700);
+    for (const who of ["hq", "me"] as const) {
+      const sound = game.current?.sound;
+      if (!lines || !sound || !on()) break;
+      setEar({ who: who === "hq" ? p.voice.hq : p.me, text: lines[who] });
+      if (who === "hq") sound.squelch();
+      const enough = performance.now() + lines[who].length * 48; // time to read it, also when it can't be played
+      await sound.say(lang, `${slug}-${n}-${who}`);
+      while (on() && performance.now() < enough) await sleep(80);
+    }
+    if (phaseRef.current === "paused" && talk.current === mine + 1) heard.current = n - 1; // cut off by a pause: once more, from the start
+    if (talk.current === mine) setEar(null);
+  }, [lang, p, slug]);
+  useEffect(() => {
+    if (phase === "play") return;
+    talk.current++;
+    setEar(null);
+    game.current?.sound.hush();
+  }, [phase]);
+
   const go = useCallback(() => {
     setSaid(null);
     setCaught(null);
     setPhase("play");
     game.current?.play();
-  }, [setPhase]);
+    if (heard.current < openedRef.current) void radio(openedRef.current);
+  }, [setPhase, radio]);
+
+  /** Away from a lock: the arm goes down first, if it was up. */
+  const leave = async (n: number) => {
+    const g = game.current;
+    if (g && films.current && g.wrist.root.visible) {
+      setPhase("hack");
+      await films.current.lowerArm(g, n, openedRef.current >= n);
+      if (phaseRef.current !== "hack") return;
+    }
+    if (n === 1 && level.printer && fresh.current) {
+      fresh.current = false;
+      void printed();
+    } else go();
+  };
 
   /** Somebody speaks: the recorded voice, and the words on the page. */
   const say = useCallback((who: string, clip: Voice) => {
@@ -293,6 +345,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       if (phaseRef.current === "play" && (e.code === "Escape" || e.code === "KeyP")) {
         game.current?.pause();
         setPhase("paused");
+      } else if (phaseRef.current === "play" && e.code === "KeyR" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        void radio(openedRef.current);
       } else if (e.code === "KeyI" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         if (phaseRef.current === "play") void showCard();
         else if (phaseRef.current === "card") putAway();
@@ -314,7 +368,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       window.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", away);
     };
-  }, [setPhase, showCard, putAway]);
+  }, [setPhase, showCard, putAway, radio]);
 
   const check = useCallback(async (m: string) => {
     try {
@@ -475,6 +529,16 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     }
   };
 
+  const guarding = (d: Difficulty) => {
+    setDifficulty(d);
+    if (game.current) game.current.difficulty = d;
+    try {
+      localStorage.setItem(LEVEL_KEY, d);
+    } catch {
+      // private window
+    }
+  };
+
   const mood = alarm > 0.6 ? "spotted" : alarm > 0.05 ? "noticed" : "hidden";
   const doors = new Set(level.terminals.map((x) => x.lock).filter((n) => n <= opened));
   const menu = phase === "brief" || phase === "paused";
@@ -488,10 +552,10 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
           <div className="game-goal">
             <small>{words.locks(opened, total)}</small>
             <b>{words.goals[opened]}</b>
-            <span className="game-way">
+            {difficulty !== "hard" && <span className="game-way">
               <span ref={arrow} className="game-arrow" aria-hidden>▲</span>
               {metres !== null && p.metres(metres)}
-            </span>
+            </span>}
           </div>
           <div className={`game-mood ${mood}`} role="status">
             <span className="game-meter"><span style={{ width: `${Math.round(alarm * 100)}%` }} /></span>
@@ -499,7 +563,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
             {crouch && <em>{p.crouching}</em>}
           </div>
           <span className="game-dot" aria-hidden />
-          {near !== null && <div className="game-use"><kbd>E</kbd> {p.useIt}</div>}
+          {near !== null && <div className="game-use"><kbd>E</kbd> {level.terminals.some((x) => x.lock === near && x.wrist) ? p.hackIt : p.useIt}</div>}
+          {ear && <div className="game-radio" role="status"><b>{ear.who}</b> <bdi>{ear.text}</bdi></div>}
         </div>
       )}
       {phase === "play" && alarm > 0.05 && <div className="game-edge" style={{ opacity: alarm }} aria-hidden />}
@@ -517,12 +582,21 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
                 <div className="game-cols">
                   <ul>{p.rules.map((x) => <li key={x}><Rich text={x} /></li>)}</ul>
                   <dl aria-label={p.keysTitle}>
-                    {([["W A S D", p.keys.move], [p.mouse, p.keys.look], ["← →", p.keys.turn], ["E", p.keys.use], ["C", p.keys.crouch], ["Shift", p.keys.run], ...(level.printer ? [["I", p.card.show] as const] : []), ["Esc", p.keys.pause]] as const).map(([k, v]) => (
+                    {([["W A S D", p.keys.move], [p.mouse, p.keys.look], ["← →", p.keys.turn], ["E", p.keys.use], ["C", p.keys.crouch], ["Shift", p.keys.run], ["R", p.keys.again], ...(level.printer ? [["I", p.card.show] as const] : []), ["Esc", p.keys.pause]] as const).map(([k, v]) => (
                       <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>
                     ))}
                   </dl>
                 </div>
               </>
+            )}
+            {!broken && !touch && (
+              <div className="game-quality" role="group" aria-label={p.level.title}>
+                <span className="muted small">{p.level.title}</span>
+                {(["easy", "normal", "hard"] as const).map((d) => (
+                  <button key={d} type="button" aria-pressed={difficulty === d} onClick={() => guarding(d)}>{p.level[d]}</button>
+                ))}
+                <small className="muted">{p.level.about[difficulty]} {p.level.same}</small>
+              </div>
             )}
             <div className="actions">
               {!broken && !touch && (
@@ -603,7 +677,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
           onMain={(m) => save(m, openedRef.current)}
           onSolved={solved}
           onRunFinal={(c) => void finale(c)}
-          onClose={() => (lock === 1 && level.printer && fresh.current ? ((fresh.current = false), void printed()) : go())}
+          wrist={level.terminals.some((x) => x.lock === lock && x.wrist)}
+          onClose={() => void leave(lock)}
         />
       )}
 

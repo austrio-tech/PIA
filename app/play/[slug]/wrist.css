@@ -1,0 +1,82 @@
+/* The terminal on the agent's arm (components/game/Terminal.tsx with `wrist`): a rugged phone in the middle of the screen,
+   with the building still in sight around it. What is on it shares its looks with the desk terminal in game.css. */
+.game-wrist {
+  --w: min(620px, 94vw, max(500px, 72vh)); --h: min(86vh, 900px);
+  position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none;
+}
+.game-wrist > * { grid-area: 1 / 1; }
+
+.wrist-case {
+  --edge: 15px;
+  position: relative; pointer-events: auto; display: flex; padding: 20px var(--edge) 24px;
+  width: var(--w); height: var(--h); border-radius: 34px;
+  background:
+    radial-gradient(circle at 15px 15px, #9aa2a9 0 3px, #14181d 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 15px) 15px, #9aa2a9 0 3px, #14181d 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at 15px calc(100% - 15px), #7d858c 0 3px, #0c0f12 3.5px 5px, transparent 5.5px),
+    radial-gradient(circle at calc(100% - 15px) calc(100% - 15px), #7d858c 0 3px, #0c0f12 3.5px 5px, transparent 5.5px),
+    linear-gradient(115deg, #353c44, #1d2228 22%, #14181d 70%, #22282f);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), inset 0 2px 2px rgba(255, 255, 255, 0.16), inset 0 -3px 5px rgba(0, 0, 0, 0.7), 0 26px 70px rgba(0, 0, 0, 0.75), 0 0 0 2px #07090b;
+  animation: wrist-in 0.32s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+/* From the size and place of the small screen in the 3D scene to its own. */
+@keyframes wrist-in { from { opacity: 0; scale: 0.55; translate: 0 6vh; } 45% { opacity: 1; } }
+/* The speaker above the glass, a metal strip below it. */
+.wrist-case::before { content: ""; position: absolute; top: 8px; left: 50%; width: 62px; height: 4px; margin-left: -31px; border-radius: 2px; background: repeating-linear-gradient(90deg, #050709 0 5px, transparent 5px 9px); }
+.wrist-case::after { content: ""; position: absolute; bottom: 9px; left: 50%; width: 74px; height: 6px; margin-left: -37px; border-radius: 3px; background: linear-gradient(#8f979e, #4d545b); }
+
+/* Behind the case: rubber corners that stick out a little, and a strap with a metal loop on both sides. */
+.wrist-strap {
+  --rubber: linear-gradient(#262c33, #13171b);
+  position: relative; width: calc(var(--w) + 14px); height: calc(var(--h) + 14px); border-radius: 40px;
+  background: var(--rubber) 0 0 / 104px 96px, var(--rubber) 100% 0 / 104px 96px, var(--rubber) 0 100% / 104px 96px, var(--rubber) 100% 100% / 104px 96px;
+  background-repeat: no-repeat; animation: wrist-in 0.32s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.wrist-strap::before, .wrist-strap::after {
+  content: ""; position: absolute; left: -39px; right: -39px; z-index: -1; height: 104px; border-radius: 9px;
+  background:
+    linear-gradient(90deg, #0b0e12, transparent 26px calc(100% - 26px), #0b0e12),
+    linear-gradient(90deg, transparent 27px, #868e95 27px 31px, #3d444b 31px 35px, transparent 35px calc(100% - 35px), #3d444b calc(100% - 35px) calc(100% - 31px), #868e95 calc(100% - 31px) calc(100% - 27px), transparent calc(100% - 27px)),
+    repeating-linear-gradient(0deg, #20262d 0 3px, #191e24 3px 6px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 30px rgba(0, 0, 0, 0.6);
+}
+.wrist-strap::before { top: 13%; }
+.wrist-strap::after { bottom: 13%; }
+
+.wrist-screen {
+  flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+  background: #0b1016; border-radius: 16px;
+  box-shadow: 0 0 0 3px #050709, 0 0 0 4px rgba(255, 255, 255, 0.07), 0 0 34px rgba(98, 200, 245, 0.1);
+}
+.wrist-screen > header { display: flex; align-items: center; gap: 11px; padding: 8px 12px; background: #111923; border-bottom: 1px solid var(--line); }
+.wrist-screen > header > div { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 11px; }
+.wrist-screen > header b { flex: none; color: var(--amber); font-size: 16px; }
+.wrist-screen > header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--code); font-size: 12.5px; color: var(--muted); }
+.wrist-link { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--cyan); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; animation: wrist-link 2.4s ease-in-out infinite; }
+@keyframes wrist-link { 50% { opacity: 0.45; } }
+.wrist-screen.open > header b { color: var(--green); }
+.wrist-screen.open .wrist-link { stroke: var(--green); animation: none; }
+
+.wrist-screen .game-tabs button { padding: 10px 4px; font-size: 14px; white-space: nowrap; }
+/* All pages lie on top of each other, so the editor keeps its place, its cursor and its undo while another one is read. */
+.wrist-pages { flex: 1; min-height: 0; display: grid; }
+.wrist-page { grid-area: 1 / 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.wrist-page.game-side-body { display: block; outline: none; }
+.wrist-page.off { visibility: hidden; }
+.wrist-page .cm-editor { font-size: 14px; }
+.wrist-page .cm-line.cm-rule { width: 0; min-width: 100%; white-space: pre; overflow: hidden; }
+.wrist-page .cm-gutters { font-size: 12.5px; }
+.wrist-page .cm-editor .cm-gutters .cm-foldGutter { display: none !important; }
+.wrist-page .cm-scroller, .wrist-page.game-side-body { scrollbar-width: thin; scrollbar-color: #2a3644 transparent; }
+.wrist-page .cm-lineNumbers .cm-gutterElement { min-width: 26px; padding: 0 7px 0 4px; }
+
+.wrist-screen .game-code-bar { gap: 8px 11px; padding: 10px 12px; background: #0e141b; }
+.wrist-screen .game-code-bar kbd { font-size: 12px; }
+.wrist-screen .game-code-links { gap: 4px 14px; }
+.wrist-screen .game-code-bar .linklike { font-size: 13.5px; }
+.wrist-back { margin-inline-start: auto; }
+.wrist-back::before { content: ""; width: 7px; height: 7px; border: solid currentColor; border-width: 0 0 2px 2px; rotate: 45deg; }
+[dir="rtl"] .wrist-back::before { rotate: -135deg; }
+
+@media (max-width: 720px) { .wrist-strap { display: none; } .wrist-case { --edge: 9px; } }
+@media (max-height: 620px) { .wrist-case { padding-block: 15px 18px; border-radius: 28px; } .game-wrist { --h: 92vh; } .wrist-strap { border-radius: 34px; } .wrist-case::before { top: 5px; } .wrist-case::after { bottom: 6px; } }
+@media (prefers-reduced-motion: reduce) { .wrist-case, .wrist-strap, .wrist-link { animation: none; } }

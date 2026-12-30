@@ -108,6 +108,9 @@ export class Sound {
     this.engines = [];
   }
 
+  /** The click of the radio in the agent's ear. */
+  squelch() { this.hiss(3800, 0.09, 0.1); this.tone(1900, 1500, 0.05, 0.05, "square"); }
+
   /** A recorded voice. Resolves when it has finished, at once if it can't be played: the words are on the page too. */
   say(lang: string, clip: string): Promise<void> {
     this.hush();

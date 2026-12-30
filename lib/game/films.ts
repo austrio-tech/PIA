@@ -5,9 +5,11 @@
 import * as THREE from "three";
 import { drawCard } from "./card.ts";
 import { type Game, EYE, turn } from "./engine.ts";
+import type { Pose } from "./people.ts";
 import { CELL, type Dir, type Spot } from "./levels.ts";
 import { CLIMB, flightAt, IGNITION, ORBIT } from "./rocket.ts";
 import { GROUND } from "./sky.ts";
+import { drawLink } from "./wrist.ts";
 import { cellOf, mid, standAt, STEP } from "./world.ts";
 
 const ease = (k: number) => ((k = Math.max(0, Math.min(1, k))), k * k * (3 - 2 * k));
@@ -86,6 +88,48 @@ export function printCard(g: Game) {
     hold(g, 1 - gone / 0.3);
     return gone > 0.3;
   }, () => g.own());
+}
+
+/** At a door: the left arm comes up, and its screen links to the lock. It stays up when the film is over. */
+export function raiseArm(g: Game, door: number) {
+  const { wrist } = g;
+  const t0 = g.level.terminals[door - 1];
+  const to = { x: mid(t0.x), z: mid(t0.z) };
+  wrist.root.visible = true;
+  g.sound.use();
+  let said = false;
+  let drawn = -1;
+  return g.film((t, dt) => {
+    g.yaw += turn(facing(g, to) - g.yaw) * Math.min(1, dt * 7);
+    g.pitch += (-0.04 - g.pitch) * Math.min(1, dt * 7);
+    g.place();
+    // Up, then the other hand taps the glass, and the link starts.
+    const tap = t < 0.7 || t > 1.75 ? 0 : t < 1 ? ((t - 0.7) / 0.3) * 0.6 : t < 1.15 ? 0.6 + ((t - 1) / 0.15) * 0.4 : Math.max(0, 1 - (t - 1.15) / 0.6);
+    wrist.pose(Math.min(1, t / 0.85), g.clock, tap);
+    if (t - drawn > 0.06) {
+      drawn = t;
+      wrist.draw((ctx, w, h) => drawLink(ctx, w, h, door, "link", Math.max(0, Math.min(1, (t - 1.15) / 0.8))));
+    }
+    if (t > 1.15 && !said) {
+      said = true;
+      g.sound.beep();
+    }
+    return t > 2.05;
+  });
+}
+
+/** And down again: with the good news first, if the door is open now. */
+export function lowerArm(g: Game, door: number, open: boolean) {
+  const { wrist } = g;
+  const wait = open ? 1.1 : 0;
+  let drawn = -1;
+  return g.film((t) => {
+    if (open && t < 0.7 && t - drawn > 0.06 && (drawn = t) >= 0) wrist.draw((ctx, w, h) => drawLink(ctx, w, h, door, "open", Math.min(1, t / 0.5)));
+    wrist.pose(1 - Math.max(0, Math.min(1, (t - wait) / 0.5)), g.clock);
+    return t > wait + 0.5;
+  }, () => {
+    wrist.root.visible = false;
+  });
 }
 
 /** The I key: the card up close, until g.taken is set. */
@@ -208,12 +252,12 @@ export function breakIn(g: Game, picture: string[], card: Parameters<typeof draw
   const { terminals, wires } = g.level;
   const { agent } = g;
   const stand = (n: number) => standAt(terminals[n - 1]);
-  const put = (at: Spot, yaw: number, pose: "walk" | "talk" | "show" = "walk", amount = 0) => {
+  const put = (at: Spot, yaw: number, pose: Pose = "walk", amount = 0) => {
     agent.root.position.set(mid(at.x), 0, mid(at.z));
     agent.root.rotation.y = yaw;
     agent.walk(g.clock * 7, amount, pose, g.clock);
   };
-  const desk = (n: number, pose: "talk" | "show"): Shot => {
+  const desk = (n: number, pose: "talk" | "show" | "hack"): Shot => {
     const t = terminals[n - 1];
     const s = stand(n);
     const [dx, dz] = STEP[t.face as Dir];
@@ -240,8 +284,8 @@ export function breakIn(g: Game, picture: string[], card: Parameters<typeof draw
         put({ x: grid.x + grid.dx * 1.7, z: grid.z + grid.dz * 1.7 }, facing({ x: grid.dx, z: grid.dz }, { x: 0, z: 0 }));
       },
     },
-    desk(3, "talk"),
-    desk(4, "talk"),
+    desk(3, "hack"),
+    desk(4, "hack"),
     {
       secs: 3, room: 4, to: { x: mid(wires!.x) - 1.2, z: mid(wires!.z) }, side: [0.3, STEP[wires!.face][1]],
       step(k) {

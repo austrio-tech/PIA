@@ -14,6 +14,7 @@ import { missionBoard, pad2 } from "@/lib/progress.ts";
 import { lessonBySlug, studentFiles } from "@/lib/variants/store.ts";
 import { PlayMission } from "@/components/game/PlayMission.tsx";
 import "./game.css";
+import "./wrist.css";
 
 export const generateMetadata = () => pageTitle("play");
 
