@@ -6,17 +6,23 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { CELL, DIFFICULTY, type Difficulty, type Dir, type Level, type Spot, type Terminal } from "./levels.ts";
 import { cellOf, CRATE_HEIGHT, mid, standAt, STEP, World } from "./world.ts";
 import { CARD, drawCardBack } from "./card.ts";
+import { contact, footShadow } from "./contact.ts";
+import { dress } from "./dress.ts";
 import { Finish, type Quality } from "./look.ts";
 import { makePerson, type Person } from "./people.ts";
 import { Rocket } from "./rocket.ts";
+import type { Outside } from "./site.ts";
 import { Sky } from "./sky.ts";
 import { Wrist } from "./wrist.ts";
 import { Sound } from "./sound.ts";
 import * as paint from "./textures.ts";
 
 export type GameEvent =
-  | { type: "near"; lock: number | null } // the terminal within reach (0 = the final one), or null
+  | { type: "near"; lock: number | null; busy: "guard" | "camera" | null } // the terminal within reach (0 = the final one), or null. busy: who still has to be dealt with first
   | { type: "use"; lock: number }
+  | { type: "can"; what: "guard" | "camera" | null } // within reach of E: a guard's back, or a camera to hack
+  | { type: "sleep"; who: number }
+  | { type: "hack"; cam: number }
   | { type: "alarm"; level: number } // 0..1, how close they are to spotting the agent
   | { type: "caught"; by: "guard" | "camera"; who: number }
   | { type: "room"; room: number } // the agent walked into another room
@@ -31,9 +37,10 @@ export type GameEvent =
 type Seeker = { alarm: number; eye: THREE.Vector3; yaw: number; range: number; half: number; seesNow: boolean };
 export type GuardState = Seeker & {
   who: Person; fan: THREE.Mesh; path: Spot[]; loop: Spot[]; step: number; x: number; z: number; speed: number; phase: number;
-  amount: number; mode: "round" | "look" | "search" | "wait" | "leave"; wait: number; way: Spot[]; leavesAfter?: number; leavesTo?: Spot; gone: boolean;
+  amount: number; mode: "round" | "look" | "search" | "wait" | "asleep"; wait: number; way: Spot[]; leavesAfter?: number; gone: boolean;
+  room: number; rest: number; // rest: seconds he still stands at this corner
 };
-export type CameraState = Seeker & { base: number; sweep: number; t: number; mount: THREE.Group; light: THREE.Mesh; fan: THREE.Mesh; offAfter?: number; off: boolean };
+export type CameraState = Seeker & { base: number; sweep: number; t: number; mount: THREE.Group; light: THREE.Mesh; fan: THREE.Mesh; room: number; off: boolean }; // off: hacked, it shows the guards a tape
 
 export const WALL = 3.2;
 export const EYE = 1.62;
@@ -44,7 +51,10 @@ const AROUND = 28, ALONG = 6; // and in a torch beam
 const FAN_START = 1.7;
 const DARK = 0.07; // how much of the building's light is left when PIA has cut the power
 const FACE_YAW: Record<Dir, number> = { n: 0, w: Math.PI / 2, s: Math.PI, e: -Math.PI / 2 };
+const REACH = 1.45; // metres to a guard's back
 export const turn = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** On duty, and not asleep. */
+export const awake = (g: { gone: boolean; mode: string }) => !g.gone && g.mode !== "asleep";
 
 export class Game {
   private renderer: THREE.WebGLRenderer;
@@ -63,6 +73,8 @@ export class Game {
   private crouch = false;
   private stride = 0;
   private near: number | null = null;
+  private busy: "guard" | "camera" | null = null;
+  private can: { what: "guard" | "camera"; who: number } | null = null;
   private alarm = 0;
   clock = 0;
   solved: number;
@@ -87,6 +99,10 @@ export class Game {
   wrist!: Wrist; // the screen on the agent's arm
   agent!: Person; // seen only by security cameras
   taken = false;
+  heard = false; // the page says so when the voice in an ending has finished
+  dim = 1; // the building's lights, turned down for a moment in a film
+  readonly still = matchMedia("(prefers-reduced-motion: reduce)").matches; // no shaking camera for whoever asked their system for less movement
+  private held = 0; // the lock whose door, cables and rocket part wait until the agent looks at them
   cam = ""; // the launch camera the student picked, or "" for the director's choice
   finish: Finish;
   goggles = true; // the agent wears them down; N lifts them
@@ -98,7 +114,11 @@ export class Game {
   private flares: THREE.Sprite[] = [];
   private tubes: { mat: THREE.MeshBasicMaterial; color: THREE.Color }[] = []; // the glass of the ceiling lamps
   private flood: THREE.PointLight | null = null;
+  private shaft: Spot[] = []; // the silo's squares
   private beams: THREE.Mesh[] = [];
+  private feet: THREE.Mesh[] = [];
+  private burning: { id: number; k: number }[] = []; // which lamp each real light stands at, and how far it has faded in
+  private lightAt = { clock: 0, eye: new THREE.Vector3(1e6, 0, 0), moon: 1 };
   private reel: { t: number; run: (t: number, dt: number) => boolean; end?: () => void; done: () => void } | null = null;
   private show = 0; // 0 walking, 1 watching the big screen
   private watching = false;
@@ -106,12 +126,14 @@ export class Game {
   private watchFromQ = new THREE.Quaternion();
   private low: boolean;
   private photos: paint.Look | null;
+  private outside: Outside | null;
   private frames = 0;
   private gone = false;
   flightReady: Promise<void> = Promise.resolve();
   private slow = 0;
   private cleanups: (() => void)[] = [];
   private wayAt = 0;
+  private dressing: ReturnType<typeof dress> = []; // each room's pipes, cabinets and signs
   private parts: { o: THREE.Object3D; x: number; z: number }[] = []; // what stands in one square, and can be left out when a wall hides it
   private hidden: THREE.Object3D[] = [];
   private sight: { key: string; seen: ReturnType<World["inSight"]> } = { key: "", seen: null };
@@ -125,12 +147,13 @@ export class Game {
     readonly level: Level,
     opened: number,
     readonly emit: (e: GameEvent) => void,
-    opts: { quality?: Quality; difficulty?: Difficulty; room?: number; look?: paint.Look | null } = {},
+    opts: { quality?: Quality; difficulty?: Difficulty; room?: number; look?: paint.Look | null; outside?: Outside | null } = {},
   ) {
     const quality = opts.quality ?? "medium";
     this.difficulty = opts.difficulty ?? "normal";
     this.low = quality === "low";
     this.photos = opts.look ?? null;
+    this.outside = opts.outside ?? null;
     this.solved = opened;
     this.room = Math.max(0, Math.min(opened, opts.room ?? opened));
     this.world = new World(level, opened);
@@ -172,7 +195,8 @@ export class Game {
       crate: std(p ? { map: paint.picture(p.wood.color), ...grain("wood", 0.7), color: 0xe0cdb4, roughness: 1, metalness: 0 } : { map: paint.crate() }),
       metal: std({ map: paint.photo(paint.metal(), p?.steel.color, 0.8), roughness: 0.62, metalness: 0.35 }),
       dark: std({ color: 0x1a2028, roughness: 0.5, metalness: 0.4 }),
-      pillar: std({ color: 0x59646f }),
+      pillar: std({ map: paint.photo(paint.pillar(this.level.look?.stripe), p?.floor.color, 0.6), ...grain("wall", 0.6), roughness: 0.95 }),
+      stone: std({ color: 0x59646f }),
     };
     const [w, h] = [map[0].length * CELL, map.length * CELL];
     for (const [mat, y, rot] of [[mats.floor, 0, -1], [mats.ceiling, WALL, 1]] as const) {
@@ -210,15 +234,17 @@ export class Game {
         } else if (c === "c") crates.push(new THREE.Matrix4().makeRotationY(((x * 7 + z * 3) % 5) * 0.04 - 0.08).setPosition(mid(x), CRATE_HEIGHT / 2, mid(z)));
       }),
     );
-    const many = (g: THREE.BufferGeometry, m: THREE.Material, at: THREE.Matrix4[], cast: boolean) => {
+    const many = (g: THREE.BufferGeometry, m: THREE.Material, at: THREE.Matrix4[], cast: boolean, tone?: (i: number) => THREE.Color) => {
       const mesh = new THREE.InstancedMesh(g, m, at.length);
-      at.forEach((a, i) => mesh.setMatrixAt(i, a));
+      at.forEach((a, i) => (mesh.setMatrixAt(i, a), tone && mesh.setColorAt(i, tone(i))));
       mesh.castShadow = cast;
       mesh.receiveShadow = true;
       this.scene.add(mesh);
     };
     many(new THREE.PlaneGeometry(CELL, WALL), mats.wall, faces, true); // walls stop torchlight
-    many(this.photos ? crateShape(CELL * 0.86, CRATE_HEIGHT) : new THREE.BoxGeometry(CELL * 0.86, CRATE_HEIGHT, CELL * 0.86), mats.crate, crates, true);
+    many(this.photos ? crateShape(CELL * 0.86, CRATE_HEIGHT) : new THREE.BoxGeometry(CELL * 0.86, CRATE_HEIGHT, CELL * 0.86), mats.crate, crates, true,
+      (i) => new THREE.Color().setHSL(0.08 + ((i * 5) % 7) * 0.006, 0.12 + ((i * 3) % 5) * 0.05, 0.62 + ((i * 7) % 9) * 0.042)); // no two from the same tree
+    this.scene.add(contact(this.level));
 
     if (this.level.rocket) this.silo(mats);
 
@@ -271,6 +297,7 @@ export class Game {
     this.wrist.root.visible = false;
     this.camera.add(this.wrist.root);
     this.pack(this.scene, [mats.dark, mats.pillar]);
+    this.dressing = dress(this.level, this.world, WALL, this.scene);
   }
 
   /** Things that never move and look the same are drawn as one. */
@@ -343,6 +370,7 @@ export class Game {
     for (const t of this.torches) t.shadow.mapSize.setScalar(this.low ? 512 : 1024), t.shadow.map?.dispose(), (t.shadow.map = null);
     this.torches[1].visible = q === "high";
     for (const g of this.guards) g.who.root.traverse((o) => (o.castShadow = !this.low));
+    for (const f of this.feet) f.castShadow = false;
     this.finish.set(q);
     this.slow = 0;
     this.resize();
@@ -384,16 +412,23 @@ export class Game {
     const cells = this.level.map.flatMap((row, z) => [...row].flatMap((c, x) => (c === "o" ? [{ x, z }] : [])));
     const span = (k: "x" | "z") => (Math.max(...cells.map((c) => c[k])) - Math.min(...cells.map((c) => c[k])) + 1) * CELL;
     const { x, z } = this.rocket!.root.position;
-    return (this.sky ??= new Sky(x, z, this.scene, { w: span("x"), d: span("z") }));
+    return (this.sky ??= new Sky(x, z, this.scene, { w: span("x"), d: span("z") }, this.outside));
   }
 
   /** The open shaft in the middle: glass and a rail around it, walls below and above, stars on top, the rocket inside. */
   private silo(mats: Record<string, THREE.MeshStandardMaterial>) {
     const { map } = this.level;
     const [low, high] = [-6, 13];
-    const cells = map.flatMap((row, z) => [...row].flatMap((c, x) => (c === "o" ? [{ x, z }] : [])));
+    const cells = (this.shaft = map.flatMap((row, z) => [...row].flatMap((c, x) => (c === "o" ? [{ x, z }] : []))));
     const glass = new THREE.MeshStandardMaterial({ color: 0x9fd8ee, transparent: true, opacity: 0.1, roughness: 0.1, metalness: 0.4, side: THREE.DoubleSide, depthWrite: false });
-    const steel = new THREE.MeshStandardMaterial({ color: 0x59626b, roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide });
+    const steel = new THREE.MeshStandardMaterial({ map: paint.photo(paint.sheets(), this.photos?.steel.color, 0.6), roughness: 0.72, metalness: 0.3, side: THREE.DoubleSide });
+    /** As many sheets as fit, at their real size. */
+    const sheet = (w: number, h: number) => {
+      const g = new THREE.PlaneGeometry(w, h);
+      const uv = g.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * w) / 3, (uv.getY(i) * h) / 3);
+      return g;
+    };
     const edge = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.4 });
     const rail = edge(0xd9622b);
     const sides: THREE.Matrix4[] = [];
@@ -412,15 +447,15 @@ export class Game {
       return mesh;
     };
     this.panes = { mesh: all(new THREE.PlaneGeometry(CELL, WALL), glass, 0, WALL / 2, 0), shiny: glass, plain: new THREE.MeshBasicMaterial({ color: 0x5f8fa3, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }) };
-    all(new THREE.PlaneGeometry(CELL, -low), steel, 0, low / 2, 0);
-    all(new THREE.PlaneGeometry(CELL, high - WALL), steel, 0, (high + WALL) / 2, 0);
+    all(sheet(CELL, -low), steel, 0, low / 2, 0);
+    all(sheet(CELL, high - WALL), steel, 0, (high + WALL) / 2, 0);
     all(new THREE.BoxGeometry(CELL, 0.08, 0.1), rail, 0, 1, 0.02);
     all(new THREE.BoxGeometry(CELL, 0.14, 0.16), mats.dark, 0, 0.07, 0);
     all(new THREE.BoxGeometry(CELL, 0.14, 0.16), mats.dark, 0, WALL - 0.07, 0);
     all(new THREE.BoxGeometry(0.07, WALL, 0.1), mats.dark, CELL / 2, WALL / 2, 0);
     all(new THREE.BoxGeometry(CELL, 0.08, 0.05), new THREE.MeshBasicMaterial({ color: 0xffd9a0 }), 0, WALL + 1.6, -0.04);
     const [cx, cz] = [cells.reduce((n, c) => n + mid(c.x), 0) / cells.length, cells.reduce((n, c) => n + mid(c.z), 0) / cells.length];
-    const floor = this.put(new THREE.PlaneGeometry(CELL * 8, CELL * 8), steel, cx, low, cz);
+    const floor = this.put(sheet(CELL * 8, CELL * 8), steel, cx, low, cz);
     floor.rotation.x = -Math.PI / 2;
     const stars: number[] = [];
     for (let i = 0; i < 260; i++) stars.push(cx + (Math.random() - 0.5) * 70, 45 + Math.random() * 12, cz + (Math.random() - 0.5) * 70);
@@ -554,7 +589,7 @@ export class Game {
     g.add(monitor);
     this.put(new THREE.BoxGeometry(1.06, 0.64, 0.06), mats.dark, 0, 0, 0, monitor);
     box(0.62, 0.025, 0.2, 0, 0.968, 0.3); // keyboard
-    for (let r = 0; r < 3; r++) box(0.56, 0.012, 0.035, 0, 0.985, 0.24 + r * 0.055, mats.pillar);
+    for (let r = 0; r < 3; r++) box(0.56, 0.012, 0.035, 0, 0.985, 0.24 + r * 0.055, mats.stone);
     const name = t.lock ? `${this.level.signs.lock} ${t.lock}` : this.level.signs.console;
     const face = (done: boolean) =>
       paint.sign([{ text: name, color: done ? "#3ddc8f" : "#f2b33d", size: 74 }, { text: done ? this.level.signs.done : "python main.py", color: done ? "#3ddc8f" : "#9fb0c2", size: 38 }], 512, 300);
@@ -565,8 +600,8 @@ export class Game {
     halo.position.set(0, 1.42, 0.12);
     g.add(halo);
     const beam = this.put(
-      new THREE.CylinderGeometry(0.3, 0.42, WALL, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0xf2b33d, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+      marker(),
+      new THREE.MeshBasicMaterial({ color: 0xf2b33d, vertexColors: true, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
       0, WALL / 2, 0, g,
     );
     const set = (done: boolean) => {
@@ -574,7 +609,7 @@ export class Game {
       mat.map = face(done);
       halo.material.color.set(done ? 0x3ddc8f : 0xf2b33d);
     };
-    this.pack(g, [mats.dark, mats.metal, mats.pillar]);
+    this.pack(g, [mats.dark, mats.metal, mats.stone]);
     if (t.lock && t.lock <= this.solved) set(true);
     this.desks.set(t.lock, { set, beam });
   }
@@ -596,8 +631,8 @@ export class Game {
     halo.position.set(at.x, at.y, at.z + 0.1);
     g.add(halo);
     const beam = this.put(
-      new THREE.CylinderGeometry(0.3, 0.42, WALL, 24, 1, true),
-      new THREE.MeshBasicMaterial({ color: 0x62c8f5, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
+      marker(),
+      new THREE.MeshBasicMaterial({ color: 0x62c8f5, vertexColors: true, transparent: true, opacity: 0.09, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
       0, WALL / 2, CELL / 2 + 0.5, g,
     );
     const set = (done: boolean) => {
@@ -753,23 +788,60 @@ export class Game {
     g.path.forEach((p, k) => loop.push(...(this.world.route(p, g.path[(k + 1) % g.path.length]) ?? [])));
     const who = makePerson(i, this.level.look?.uniforms);
     this.scene.add(who.root);
+    const feet = footShadow();
+    who.root.add(feet);
+    this.feet.push(feet);
     const s: GuardState = {
       who, fan: this.fan(9, 0.55), path: g.path, loop, step: 0, x: 0, z: 0, speed: g.speed ?? 1.25, phase: i, amount: 0, mode: "round", wait: 0,
-      way: [], leavesAfter: g.leavesAfter, leavesTo: g.leavesTo, gone: !!g.leavesAfter && this.solved >= g.leavesAfter,
+      way: [], leavesAfter: g.leavesAfter, gone: false, room: this.world.room(g.path[0].x, g.path[0].z) ?? 0, rest: 0,
       alarm: 0, eye: new THREE.Vector3(), yaw: 0, range: 11, half: 0.6, seesNow: false,
     };
     this.guards.push(s);
     this.resetGuard(s);
+    // The lock in his room is open: the agent has been here, and he has been asleep ever since.
+    if (!s.gone && s.room < this.solved) this.layDown(s);
+  }
+
+  /** Asleep on the floor. He lies on his left side, so there has to be room on that side. */
+  layDown(g: GuardState, yaw = this.bed(g)) {
+    g.mode = "asleep";
+    g.alarm = g.amount = 0;
+    g.yaw = yaw;
+    g.who.down.k = 1;
+    g.fan.visible = false;
+    g.who.walk(0, 0, "walk", this.clock);
+    g.who.root.position.set(g.x, 0, g.z);
+    g.who.root.rotation.y = g.yaw;
+  }
+
+  /** The way he has to face to lie down here: the smallest turn that leaves a free square on his left. */
+  bed(g: { x: number; z: number; yaw: number }) {
+    const free = [0, 1, 2, 3].map((n) => (n * Math.PI) / 2).filter((a) => [0.8, 1.35].every((d) => !this.world.solid(cellOf(g.x - Math.cos(a) * d), cellOf(g.z + Math.sin(a) * d))));
+    return free.sort((a, b) => Math.abs(turn(a - g.yaw)) - Math.abs(turn(b - g.yaw)))[0] ?? g.yaw;
+  }
+
+  /** The camera shows the guards a tape from now on. */
+  loop(cam: number) {
+    this.cams[cam].off = true;
+    this.cams[cam].alarm = 0;
+    this.wake();
+  }
+
+  /** Who in this room would still raise the alarm. Nobody types code with a guard walking around behind them. */
+  watched(room: number): "guard" | "camera" | null {
+    if (this.guards.some((g) => g.room === room && awake(g))) return "guard";
+    return this.cams.some((c) => c.room === room && !c.off) ? "camera" : null;
   }
 
   resetGuard(g: GuardState) {
+    if (g.mode === "asleep") return; // that doesn't wear off
     g.gone = !!g.leavesAfter && this.solved >= g.leavesAfter;
     g.x = mid(g.path[0].x);
     g.z = mid(g.path[0].z);
     g.step = 0;
     g.mode = "round";
     g.way = [];
-    g.alarm = 0;
+    g.alarm = g.rest = 0;
     g.yaw = Math.atan2(g.x - mid(g.loop[0].x), g.z - mid(g.loop[0].z));
     g.who.root.visible = g.fan.visible = !g.gone;
   }
@@ -787,7 +859,7 @@ export class Game {
     this.scene.add(mount);
     this.parts.push({ o: mount, x: c.x, z: c.z });
     this.cams.push({
-      base: c.yaw, sweep: c.sweep, t: 0, mount, light, fan: this.fan(12, 0.38), offAfter: c.offAfter, off: !!c.offAfter && this.solved >= c.offAfter,
+      base: c.yaw, sweep: c.sweep, t: 0, mount, light, fan: this.fan(12, 0.38), room: this.world.room(c.x, c.z) ?? 0, off: (this.world.room(c.x, c.z) ?? 0) < this.solved,
       alarm: 0, eye: at, yaw: c.yaw, range: 13, half: 0.4, seesNow: false,
     });
   }
@@ -817,7 +889,7 @@ export class Game {
       if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
       if (!e.repeat) {
         if (e.code === "KeyE" || e.code === "Enter") {
-          if (this.near !== null) e.preventDefault();
+          if (this.near !== null || this.can) e.preventDefault();
           this.use();
         }
         if (e.code === "KeyC") this.setCrouch(!this.crouch);
@@ -853,7 +925,13 @@ export class Game {
   }
 
   private use() {
+    if (this.can) {
+      const { what, who } = this.can;
+      this.hold();
+      return this.emit(what === "guard" ? { type: "sleep", who } : { type: "hack", cam: who });
+    }
     if (this.near === null) return;
+    if (this.busy) return this.sound.bad();
     this.sound.use();
     this.emit({ type: "use", lock: this.near });
   }
@@ -872,9 +950,15 @@ export class Game {
   play() {
     if (this.running) return;
     this.running = true;
-    this.sound.wake();
-    this.grab();
+    this.ready();
+    this.release();
     this.wake();
+  }
+
+  /** Time stops, but the mouse stays ours: for a short scene in the middle of the game. */
+  hold() {
+    this.running = false;
+    this.keys.clear();
   }
 
   /** Time stops: while a terminal or the pause menu is open, nobody moves. */
@@ -884,27 +968,41 @@ export class Game {
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
 
-  /** A lock was solved: its door opens and the building reacts. Drawn even while the game is paused. */
-  solve(lock: number) {
+  /** A lock was solved: its door opens and the building reacts. Drawn even while the game is paused. `wait`: nothing moves until reveal() in films.ts shows it. */
+  solve(lock: number, wait = false) {
     if (lock !== this.solved + 1) return;
     this.solved = lock;
     this.world.open.add(lock);
-    const kind = this.level.doors[lock];
-    if (kind === "laser") this.sound.laser();
-    else if (kind === "vault") this.sound.vault();
-    else this.sound.door();
+    this.held = lock;
     this.doors.get(lock)!.open = true;
     this.desks.get(lock)?.set(true);
-    if (this.rocket) this.rocket.add(this.level.rocket![lock]);
-    for (const g of this.guards)
-      if (g.leavesAfter === lock) {
-        g.mode = "leave";
-        g.wait = 0;
-        g.way = this.world.route({ x: cellOf(g.x), z: cellOf(g.z) }, g.leavesTo ?? g.path[0]) ?? [];
-      }
-    for (const c of this.cams) if (c.offAfter === lock) c.off = true;
+    if (!wait) this.release();
+    for (const g of this.guards) if (g.leavesAfter === lock) this.resetGuard(g);
     if (lock === this.level.terminals.length) this.flightReady = this.warmFlight();
     this.wake();
+  }
+
+  /** Lets go of what the last solved lock moves: the rocket's part, the crossed cables, and then the door. */
+  release(what: "part" | "door" = "door") {
+    const lock = this.held;
+    if (!lock) return;
+    this.rocket?.add(this.level.rocket![lock]);
+    this.loosened = lock;
+    if (what === "door") {
+      this.held = 0;
+      const kind = this.level.doors[lock];
+      if (kind === "laser") this.sound.laser();
+      else if (kind === "vault") this.sound.vault();
+      else this.sound.door();
+    }
+    this.wake();
+  }
+  private loosened = 0;
+
+  /** From a click, before a film: the browser gives us sound and the mouse only then. */
+  ready() {
+    this.sound.wake();
+    this.grab();
   }
 
   /** Back to the door of the room the agent is in: never to one they haven't reached yet. */
@@ -919,6 +1017,7 @@ export class Game {
     this.keys.clear();
     this.alarm = 0;
     if (this.crouch) this.setCrouch(false);
+    if (this.can) this.emit({ type: "can", what: (this.can = null) });
     this.guards.forEach((g) => this.resetGuard(g));
     this.cams.forEach((c) => (c.alarm = 0));
     this.emit({ type: "alarm", level: 0 });
@@ -981,6 +1080,45 @@ export class Game {
     this.place();
   }
 
+  /** What a camera sees right now, as a small picture: with the agent in it, or the empty room. */
+  snap(cam: number, live: boolean): string {
+    const c = this.cams[cam];
+    const { camera, agent, wrist } = this;
+    const [at, q, fov, worn, up] = [camera.position.clone(), camera.quaternion.clone(), camera.fov, this.goggles, wrist.root.visible];
+    this.goggles = true;
+    wrist.root.visible = c.mount.visible = c.fan.visible = false;
+    agent.root.visible = live;
+    agent.root.position.set(this.x, 0, this.z);
+    agent.root.rotation.y = Math.atan2(this.x - c.eye.x, this.z - c.eye.z);
+    agent.walk(0, 0, "hack", this.clock);
+    camera.position.copy(c.eye);
+    camera.lookAt(this.x, 1, this.z);
+    const far = Math.hypot(this.x - c.eye.x, this.z - c.eye.z); // zoomed in, so that one sees who stands there
+    camera.fov = Math.max(14, Math.min(58, (2 * Math.atan(2.3 / far) * 180) / Math.PI));
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+    this.cull();
+    this.light();
+    this.finish.render(0);
+    this.uncull();
+    const small = document.createElement("canvas");
+    [small.width, small.height] = [560, 260];
+    const { width: w, height: h } = this.canvas;
+    const cut = Math.min(w / 560, h / 260);
+    small.getContext("2d")!.drawImage(this.canvas, (w - 560 * cut) / 2, (h - 260 * cut) / 2, 560 * cut, 260 * cut, 0, 0, 560, 260);
+    agent.root.visible = false;
+    c.mount.visible = true;
+    c.fan.visible = !c.off;
+    wrist.root.visible = up;
+    this.goggles = worn;
+    camera.position.copy(at);
+    camera.quaternion.copy(q);
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+    this.wake();
+    return small.toDataURL("image/jpeg", 0.8);
+  }
+
   /** Draw on the big screen. */
   onScreen(draw: (ctx: CanvasRenderingContext2D) => void) {
     draw(this.screen.canvas.getContext("2d")!);
@@ -992,8 +1130,8 @@ export class Game {
   peek() {
     return {
       x: this.x, z: this.z, yaw: this.yaw, cell: { x: cellOf(this.x), z: cellOf(this.z) }, solved: this.solved, near: this.near, alarm: this.alarm,
-      dark: this.night, power: this.power, running: this.running, low: this.low, quality: this.finish.quality, room: this.room, film: this.reel?.t ?? null, crouch: this.crouch,
-      guards: this.guards.map((g) => ({ x: g.x, z: g.z, mode: g.mode, gone: g.gone })), draws: this.renderer.info.render.calls, frames: this.frames,
+      can: this.can, busy: this.busy, dark: this.night, power: this.power, running: this.running, low: this.low, quality: this.finish.quality, room: this.room, film: this.reel?.t ?? null, crouch: this.crouch,
+      guards: this.guards.map((g) => ({ x: g.x, z: g.z, yaw: g.yaw, room: g.room, mode: g.mode, gone: g.gone })), cams: this.cams.map((c) => c.off), draws: this.renderer.info.render.calls, frames: this.frames,
     };
   }
 
@@ -1083,7 +1221,7 @@ export class Game {
     let r = (k("KeyD") ? 1 : 0) - (k("KeyA") ? 1 : 0);
     const n = Math.hypot(f, r);
     const run = k("ShiftLeft", "ShiftRight") && !this.crouch;
-    const speed = this.crouch ? 1.55 : run ? 4.6 : 2.9;
+    const speed = this.crouch ? 1.9 : run ? 4.6 : 2.9;
     if (n) {
       f /= n;
       r /= n;
@@ -1095,7 +1233,7 @@ export class Game {
       this.stride += went;
       if (Math.floor(this.stride / 0.85) !== before) {
         this.sound.step(this.crouch ? 0.25 : run ? 1.2 : 0.6);
-        if (run) this.hear(DIFFICULTY[this.difficulty].hears);
+        if (!this.crouch) this.hear(DIFFICULTY[this.difficulty][run ? "hears" : "steps"]);
       }
     }
     this.eye += ((this.crouch ? EYE_LOW : EYE) - this.eye) * Math.min(1, dt * 10);
@@ -1108,10 +1246,33 @@ export class Game {
       const facing = Math.abs(turn(Math.atan2(-dx, -dz) - this.yaw)) < 1;
       if (Math.hypot(mid(s.x) - this.x, mid(s.z) - this.z) < 1.15 && facing) near = t.lock;
     }
-    if (near !== this.near) {
+    const busy = near === null ? null : this.watched(near ? near - 1 : this.level.terminals.length);
+    if (near !== this.near || busy !== this.busy) {
       this.near = near;
-      this.emit({ type: "near", lock: near });
+      this.busy = busy;
+      this.emit({ type: "near", lock: near, busy });
     }
+    const can = this.chance();
+    if (can?.what !== this.can?.what) this.emit({ type: "can", what: can?.what ?? null });
+    this.can = can;
+  }
+
+  /** What E would do besides opening a terminal: a guard who doesn't know that the agent stands right behind him, or a camera in view. */
+  private chance(): { what: "guard" | "camera"; who: number } | null {
+    const looksAt = (x: number, z: number) => Math.abs(turn(Math.atan2(this.x - x, this.z - z) - this.yaw));
+    const back = this.guards.findIndex((g) => {
+      const d = Math.hypot(g.x - this.x, g.z - this.z);
+      return awake(g) && d < REACH && g.mode !== "look" && looksAt(g.x, g.z) < 1 && Math.abs(turn(Math.atan2(g.x - this.x, g.z - this.z) - g.yaw)) > 2;
+    });
+    if (back >= 0) return { what: "guard", who: back };
+    // A camera takes a while to hack: only from a dark doorway, or once nobody walks around here any more.
+    if (!this.world.shelter(cellOf(this.x), cellOf(this.z)) && this.watched(this.room) === "guard") return null;
+    const cam = this.cams.findIndex((c) => {
+      if (c.off || c.room !== this.room || c.seesNow || looksAt(c.eye.x, c.eye.z) > 0.22) return false;
+      const up = Math.atan2(c.eye.y - this.eye, Math.hypot(c.eye.x - this.x, c.eye.z - this.z));
+      return Math.abs(up - this.pitch) < 0.45 && this.world.sees({ x: this.x, y: this.eye, z: this.z }, c.eye);
+    });
+    return cam >= 0 ? { what: "camera", who: cam } : null;
   }
 
   place() {
@@ -1123,7 +1284,7 @@ export class Game {
   /** Running feet: guards close by come to look. */
   private hear(metres: number) {
     for (const g of this.guards)
-      if (!g.gone && g.mode !== "leave" && Math.hypot(g.x - this.x, g.z - this.z) < metres && this.search(g)) this.sound.notice();
+      if (awake(g) && Math.hypot(g.x - this.x, g.z - this.z) < metres && this.search(g)) this.sound.notice();
   }
 
   private search(g: GuardState): boolean {
@@ -1137,19 +1298,14 @@ export class Game {
 
   patrol(g: GuardState, dt: number) {
     if (g.gone) return;
+    if (g.mode === "asleep") return g.who.walk(0, 0, "walk", this.clock); // he breathes
     let to: Spot | undefined;
     if (g.mode === "round") to = g.loop[g.step];
-    else if (g.mode === "search" || g.mode === "leave") to = g.way[0];
+    else if (g.mode === "search") to = g.way[0];
     let want = g.yaw;
     let moving = 0;
-    if (g.mode === "leave" && !to) {
-      // Off for lunch, and out of the building.
-      g.wait += dt;
-      if (g.wait > 0.8) {
-        g.gone = true;
-        g.who.root.visible = g.fan.visible = false;
-      }
-    } else if (g.mode === "look" || g.mode === "wait") {
+    if (g.mode === "round" && g.rest > 0) g.rest -= dt;
+    else if (g.mode === "look" || g.mode === "wait") {
       g.wait -= dt;
       want = g.mode === "look" ? Math.atan2(g.x - this.x, g.z - this.z) : g.yaw + Math.sin(this.clock * 2.2) * 1.2 * dt;
       if (g.wait <= 0) {
@@ -1162,8 +1318,10 @@ export class Game {
       const [dx, dz] = [mid(to.x) - g.x, mid(to.z) - g.z];
       const d = Math.hypot(dx, dz);
       if (d < 0.06) {
-        if (g.mode === "round") g.step = (g.step + 1) % g.loop.length;
-        else {
+        if (g.mode === "round") {
+          if (g.path.some((p) => p.x === to.x && p.z === to.z)) g.rest = 1.7;
+          g.step = (g.step + 1) % g.loop.length;
+        } else {
           g.way.shift();
           if (!g.way.length && g.mode === "search") {
             const home = g.loop[g.step];
@@ -1186,19 +1344,16 @@ export class Game {
     g.amount += ((moving ? 1 : 0) - g.amount) * Math.min(1, dt * 8);
     g.phase += moving * dt * 4.4;
     g.who.walk(g.phase, g.amount, g.mode === "look" ? "point" : "walk", this.clock);
-    g.who.head.rotation.y = g.mode === "wait" ? Math.sin(this.clock * 1.8) * 0.6 : Math.sin(this.clock * 0.6 + g.phase * 0.05) * 0.2;
+    g.who.head.rotation.y = g.mode === "wait" || g.rest > 0 ? Math.sin(this.clock * 1.8) * 0.6 : Math.sin(this.clock * 0.6 + g.phase * 0.05) * 0.2;
     g.who.root.position.set(g.x, 0, g.z);
     g.who.root.rotation.y = g.yaw;
     g.eye.set(g.x, 1.68, g.z);
-    if (g.mode === "leave") g.alarm = 0;
-    else {
-      const was = g.alarm;
-      this.look(g, dt);
-      if (was < 0.35 && g.alarm >= 0.35 && (g.mode === "round" || g.mode === "wait")) {
-        g.mode = "look";
-        g.wait = 1.1;
-        this.sound.notice();
-      }
+    const was = g.alarm;
+    this.look(g, dt);
+    if (was < 0.35 && g.alarm >= 0.35 && (g.mode === "round" || g.mode === "wait")) {
+      g.mode = "look";
+      g.wait = 1.1;
+      this.sound.notice();
     }
     this.tint(g, g.fan);
     this.spread(g.fan, g.x, g.z, g.yaw);
@@ -1206,11 +1361,11 @@ export class Game {
 
   private sweep(c: CameraState, dt: number) {
     c.fan.visible = !c.off;
-    (c.light.material as THREE.MeshBasicMaterial).color.set(c.off ? 0x222222 : c.alarm > 0.05 ? 0xffd23b : 0xff3b3b);
-    if (c.off) return void (c.alarm = 0);
+    (c.light.material as THREE.MeshBasicMaterial).color.set(c.off ? 0x3ddc8f : c.alarm > 0.05 ? 0xffd23b : 0xff3b3b);
     if (!c.seesNow) c.t += dt;
     c.yaw = c.base + Math.sin(c.t * 0.55) * c.sweep;
     c.mount.rotation.set(-0.35, c.yaw, 0);
+    if (c.off) return void ((c.alarm = 0), (c.seesNow = false)); // it goes on turning, as if nothing had happened
     this.look(c, dt);
     this.tint(c, c.fan);
     this.spread(c.fan, c.eye.x, c.eye.z, c.yaw);
@@ -1228,7 +1383,7 @@ export class Game {
     const off = Math.abs(turn(Math.atan2(s.eye.x - this.x, s.eye.z - this.z) - s.yaw));
     const { sight, notice } = DIFFICULTY[this.difficulty];
     const range = s.range * sight;
-    const inView = d < range && (off < s.half || d < 1.1);
+    const inView = d < range && (off < s.half || (d < 1.1 && off < 1.75)); // up close he notices what is beside him, but not behind
     s.seesNow = inView && !this.world.shelter(cellOf(this.x), cellOf(this.z)) && this.world.sees({ x: s.eye.x, y: s.eye.y, z: s.eye.z }, { x: this.x, y: this.eye, z: this.z });
     const near = 1 - d / range;
     const rate = notice * (0.35 + 1.7 * near * near) * (this.crouch ? 0.6 : 1);
@@ -1236,14 +1391,14 @@ export class Game {
   }
 
   private judge() {
-    const now = Math.max(0, ...this.guards.filter((g) => !g.gone).map((g) => g.alarm), ...this.cams.map((c) => c.alarm));
+    const now = Math.max(0, ...this.guards.filter(awake).map((g) => g.alarm), ...this.cams.map((c) => c.alarm));
     if (Math.abs(now - this.alarm) > 0.02 || (now === 0 && this.alarm !== 0)) this.emit({ type: "alarm", level: now });
     this.alarm = now;
     if (now >= 1) {
       this.sound.caught();
       this.pause();
       this.lights(true);
-      const guard = this.guards.findIndex((g) => !g.gone && g.alarm >= 1);
+      const guard = this.guards.findIndex((g) => awake(g) && g.alarm >= 1);
       this.culprit = guard >= 0 ? guard : this.cams.findIndex((c) => c.alarm >= 1);
       this.emit({ type: "caught", by: guard >= 0 ? "guard" : "camera", who: this.culprit });
     }
@@ -1274,13 +1429,13 @@ export class Game {
     }
     for (const [n, d] of this.doors) {
       const laser = this.level.doors[n] === "laser";
-      if (d.open && d.k < 1) {
+      if (d.open && d.k < 1 && n !== this.held) {
         d.k = Math.min(1, d.k + dt / (this.level.doors[n] === "vault" ? 3 : 1.1));
         d.move(d.k);
         busy = true;
       } else if (laser && !d.open) d.move(0);
     }
-    if (this.wires && this.solved >= this.level.wires!.lock && this.wires.k < 1) {
+    if (this.wires && this.solved >= this.level.wires!.lock && this.wires.k < 1 && (!this.held || this.loosened === this.held)) {
       this.wires.k = Math.min(1, this.wires.k + dt / 1.6);
       this.wires.set(this.wires.k);
       busy = true;
@@ -1290,8 +1445,9 @@ export class Game {
       const at = d.beam.getWorldPosition(this.spot);
       const far = Math.hypot(at.x - this.camera.position.x, at.z - this.camera.position.z);
       d.beam.visible = lock === goal && !this.reel && this.near !== lock && far > 1.6; // it marks the way, not the place itself
-      (d.beam.material as THREE.MeshBasicMaterial).opacity = 0.08 + Math.sin(this.clock * 2.5) * 0.03;
+      (d.beam.material as THREE.MeshBasicMaterial).opacity = (0.13 + Math.sin(this.clock * 2.5) * 0.04) * (this.night ? 0.5 : 1); // goggles make the most of it
     }
+    this.feet.forEach((f, i) => (f.scale.x = 1 + 1.1 * this.guards[i].who.down.k)); // he takes more floor lying down
     if (this.watching || this.show > 0) {
       const to = this.watching ? 1 : 0;
       if (this.show !== to) {
@@ -1302,9 +1458,9 @@ export class Game {
       const { mesh } = this.screen;
       const size = (mesh.geometry as THREE.PlaneGeometry).parameters;
       const tan = Math.tan((this.camera.fov * Math.PI) / 360);
-      const away = Math.max(size.height / 2 / tan, size.width / 2 / tan / this.camera.aspect) * 1.06;
+      const away = Math.max(size.height / 2 / tan, size.width / 2 / tan / this.camera.aspect) * 1.2; // room above the board for what is being said
       const dir = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.quaternion);
-      this.camera.position.lerpVectors(this.watchFrom, mesh.position.clone().addScaledVector(dir, away), e);
+      this.camera.position.lerpVectors(this.watchFrom, mesh.position.clone().addScaledVector(dir, away).add(new THREE.Vector3(0, size.height * 0.05, 0)), e);
       this.camera.quaternion.slerpQuaternions(this.watchFromQ, mesh.quaternion, e);
     }
     if (this.reel) {
@@ -1329,6 +1485,7 @@ export class Game {
       this.hidden.push(o);
     };
     for (const p of this.parts) hide(p.o, p.x, p.z);
+    for (const d of this.dressing) if (!d.cells.some((c) => seen(c.x, c.z))) hide(d.o, d.cells[0].x, d.cells[0].z);
     for (const g of this.guards) hide(g.who.root, cellOf(g.x), cellOf(g.z)); // the glow on the floor and the torch stay: they reach further
   }
 
@@ -1341,27 +1498,44 @@ export class Game {
   private light() {
     const eye = this.camera.position;
     // Old lamps don't come on all at once.
-    const on = DARK + (1 - DARK) * (this.lit && this.power < 1 && Math.sin(this.power * 37) < -0.2 ? this.power * 0.3 : this.power);
+    const on = (DARK + (1 - DARK) * (this.lit && this.power < 1 && Math.sin(this.power * 37) < -0.2 ? this.power * 0.3 : this.power)) * this.dim;
     this.ambient.intensity = (this.low ? 1.7 : 1.15) * on; // "low" goes without reflections: this makes up for it
     this.scene.environmentIntensity = 0.32 * on;
     for (const x of this.tubes) x.mat.color.copy(x.color).multiplyScalar(1.7 * Math.max(0.02, on - DARK));
-    if (this.flood) this.flood.intensity = 120 * Math.max(0.22, on); // the moon looks into the silo
     const night = this.goggles && !this.bare && this.power < 0.5;
     if (night !== this.night) {
       this.finish.night((this.night = night));
       this.emit({ type: "goggles", on: night });
     }
     this.infrared.intensity = night ? 5 : 0;
-    const near = [...this.lamps].sort((a, b) => a.p.distanceToSquared(this.camera.position) - b.p.distanceToSquared(this.camera.position));
+    // Real lights only for lamps in sight: they have no shadows, so one behind a wall would shine right through it. A light fades
+    // out before it moves to another lamp; only where a film cuts does it jump.
+    const seen = eye.y < 0 || eye.y > WALL ? null : this.sight.seen;
+    const cut = eye.distanceToSquared(this.lightAt.eye) > 4;
+    const step = cut ? 1 : Math.max(0, this.clock - this.lightAt.clock) / 0.3;
+    this.lightAt.clock = this.clock;
+    this.lightAt.eye.copy(eye);
+    const count = this.pool.filter((l) => l.visible).length;
+    const near = this.lamps.filter((l) => !seen || seen(cellOf(l.p.x), cellOf(l.p.z))).sort((a, b) => a.p.distanceToSquared(eye) - b.p.distanceToSquared(eye)).slice(0, count);
+    const free = near.filter((l) => !this.burning.some((b, i) => i < count && b?.id === l.id));
     this.pool.forEach((l, i) => {
-      const lamp = near[i];
+      const at = (this.burning[i] ??= { id: -1, k: 0 });
+      const stays = near.some((n) => n.id === at.id);
+      if (!stays) at.k = Math.max(0, at.k - step);
+      if (!stays && at.k === 0) at.id = (i < count ? free.shift()?.id : undefined) ?? -1;
+      if (near.some((n) => n.id === at.id)) at.k = Math.min(1, at.k + step);
+      const lamp = this.lamps[at.id];
       if (!lamp) return void (l.intensity = 0);
       l.position.copy(lamp.p);
       l.color.copy(lamp.color);
-      const d = lamp.p.distanceTo(this.camera.position);
-      l.intensity = 26 * on * Math.max(0, Math.min(1, (24 - d) / 8)); // fades in, so a light never pops on
+      l.intensity = 26 * on * at.k * Math.max(0, Math.min(1, (24 - lamp.p.distanceTo(eye)) / 8));
     });
-    const who = this.guards.filter((g) => !g.gone).sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z));
+    if (this.flood) { // the moon looks into the silo, and through its glass: not into rooms from where one can't see it
+      const open = !seen || this.shaft.some((c) => seen(c.x, c.z)) ? 1 : 0;
+      this.lightAt.moon += Math.sign(open - this.lightAt.moon) * Math.min(step, Math.abs(open - this.lightAt.moon));
+      this.flood.intensity = 120 * Math.max(0.11 * this.dim, on) * this.lightAt.moon;
+    }
+    const who = this.guards.filter(awake).sort((a, b) => Math.hypot(a.x - eye.x, a.z - eye.z) - Math.hypot(b.x - eye.x, b.z - eye.z));
     this.torches.forEach((t, i) => {
       const g = who[i];
       const d = g ? Math.hypot(g.x - eye.x, g.z - eye.z) : 99;
@@ -1382,6 +1556,14 @@ export class Game {
       flare.material.opacity = (0.12 + 0.6 * into ** 4) * (night ? 0.3 : 1 - 0.75 * this.power);
     });
   }
+}
+
+/** The light that marks the way: strongest at the floor, and gone before it covers the screen behind it. */
+function marker() {
+  const g = new THREE.CylinderGeometry(0.36, 0.44, WALL, 28, 8, true);
+  const y = g.attributes.position;
+  g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: y.count }, (_, i) => Array(3).fill(Math.max(0, 1 - (y.getY(i) / WALL + 0.5) * 1.15) ** 2.2)).flat(), 3));
+  return g;
 }
 
 /** A wooden crate: planks set back in a frame of beams. */

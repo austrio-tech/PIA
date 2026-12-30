@@ -24,6 +24,7 @@
 .game-meter span { display: block; height: 100%; background: currentColor; }
 .game-dot { position: absolute; top: 50%; left: 50%; width: 5px; height: 5px; margin: -2.5px; border-radius: 50%; background: rgba(255, 255, 255, 0.65); }
 .game-use { position: absolute; bottom: 22%; left: 50%; transform: translateX(-50%); font-size: 17px; font-weight: 600; }
+.game-use.busy { color: #ffc46b; border-color: rgba(255, 180, 80, .45); }
 .game-edge { position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 140px 30px rgba(255, 50, 50, 0.6); }
 
 .game-menu { position: absolute; inset: 0; display: grid; place-items: center; padding: 20px; overflow: auto; background: rgba(5, 7, 10, 0.72); }

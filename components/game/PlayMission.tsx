@@ -8,18 +8,21 @@ import { submitDebrief } from "@/app/actions/missions.ts";
 import { useI18n } from "@/components/LangProvider.tsx";
 import { Rich } from "@/components/Markdown.tsx";
 import type { Lang } from "@/lib/i18n/index.ts";
+import { type Program, programFor } from "@/lib/game/camera.ts";
 import { type Card, cardFrom, drawBoard, drawCard, type Row } from "@/lib/game/card.ts";
 import type { Game, GameEvent } from "@/lib/game/engine.ts";
 import { type Difficulty, levelFor } from "@/lib/game/levels.ts";
 import type { Quality } from "@/lib/game/look.ts";
 import { partsOf } from "@/lib/game/mainFile.ts";
 import { type Ending, type Facts, PythonRunner } from "@/lib/game/python.ts";
+import { CameraHack } from "./CameraHack.tsx";
 import { FlightDeck, FlightLog, Replay } from "./Dashboards.tsx";
 import { Terminal, type GuidePart } from "./Terminal.tsx";
 
-type Phase = "brief" | "play" | "paused" | "hack" | "terminal" | "card" | "caught" | "finale" | "done";
+type Phase = "brief" | "play" | "paused" | "hack" | "camera" | "terminal" | "card" | "caught" | "finale" | "done";
+type Hacking = { cam: number; program: Program; live: string; tape: string };
 type Films = typeof import("@/lib/game/films.ts");
-type Saved = { base: string; main: string; opened: number; room?: number; card?: Card };
+type Saved = { base: string; main: string; opened: number; room?: number; card?: Card; begun?: boolean }; // begun: the lights have gone out
 type Voice = "card" | "guard1" | "guard2" | "camera1" | "camera2" | "vault" | "go" | "liftoff" | "stage" | "orbit" | "wings";
 type BoardRow = Omit<Row, "name">;
 type BoardBig = Parameters<typeof drawBoard>[4];
@@ -71,6 +74,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const cardRef = useRef<Card | null>(null);
   const skipped = useRef(false);
   const fresh = useRef(false); // lock 1 was opened a moment ago: the card is still to be printed
+  const news = useRef(0); // the lock that was opened a moment ago: what it moved is still to be shown
+  const begun = useRef(false);
   const cue = useRef<(name: string, n?: number) => void>(() => {});
 
   const [phase, setPhaseState] = useState<Phase>("brief");
@@ -80,6 +85,10 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   const [main, setMain] = useState(blank);
   const [opened, setOpened] = useState(0);
   const [near, setNear] = useState<number | null>(null);
+  const [busy, setBusy] = useState<"guard" | "camera" | null>(null); // who could still walk in on the agent at that terminal
+  const [can, setCan] = useState<"guard" | "camera" | null>(null); // what E does right here, besides terminals
+  const [hacking, setHacking] = useState<Hacking | null>(null);
+  const programs = useRef(new Map<number, { program: Program; code: string }>()); // the cameras' programs, as the student left them
   const [alarm, setAlarm] = useState(0);
   const [metres, setMetres] = useState<number | null>(null);
   const [crouch, setCrouch] = useState(false);
@@ -115,7 +124,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       setMain(m);
       setOpened(n);
       try {
-        localStorage.setItem(storeKey, JSON.stringify({ base: mark(blank), main: m, opened: n, room: roomRef.current, card: cardRef.current ?? undefined } satisfies Saved));
+        localStorage.setItem(storeKey, JSON.stringify({ base: mark(blank), main: m, opened: n, room: roomRef.current, card: cardRef.current ?? undefined, begun: begun.current } satisfies Saved));
       } catch {
         // private window or full storage: the game still works, it just won't be remembered
       }
@@ -137,6 +146,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     const from = Math.max(0, Math.min(total, saved?.opened ?? 0));
     roomRef.current = Math.max(0, Math.min(from, Number.isInteger(saved?.room) ? saved!.room! : from));
     cardRef.current = saved?.card ?? null;
+    begun.current = saved ? (saved.begun ?? from > 0) : false;
     const wanted = localStorage.getItem(QUALITY_KEY);
     const graphics: Quality = wanted === "low" || wanted === "high" ? wanted : "medium";
     setQuality(graphics);
@@ -150,7 +160,22 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
 
     let gone = false;
     const onEvent = (e: GameEvent) => {
-      if (e.type === "near") setNear(e.lock);
+      if (e.type === "near") (setNear(e.lock), setBusy(e.busy));
+      else if (e.type === "can") setCan(e.what);
+      else if (e.type === "sleep") {
+        setPhase("hack");
+        void films.current!.putToSleep(game.current!, e.who).then(() => phaseRef.current === "hack" && goRef.current());
+      } else if (e.type === "hack") {
+        const g = game.current!;
+        g.pause();
+        if (!programs.current.has(e.cam)) {
+          const program = programFor(slug, e.cam)!;
+          programs.current.set(e.cam, { program, code: program.code });
+        }
+        setHacking({ cam: e.cam, program: programs.current.get(e.cam)!.program, live: g.snap(e.cam, true), tape: g.snap(e.cam, false) });
+        setPhase("hack");
+        void films.current!.raiseArm(g, films.current!.linkTo(g, { cam: e.cam })).then(() => phaseRef.current === "hack" && setPhase("camera"));
+      }
       else if (e.type === "alarm") setAlarm(e.level);
       else if (e.type === "crouch") setCrouch(e.on);
       else if (e.type === "goggles") setGoggles(e.on);
@@ -172,18 +197,18 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
         setLock(e.lock);
         if (level.terminals.some((x) => x.lock === e.lock && x.wrist)) {
           setPhase("hack");
-          void films.current!.raiseArm(game.current!, e.lock).then(() => phaseRef.current === "hack" && setPhase("terminal"));
+          void films.current!.raiseArm(game.current!, films.current!.linkTo(game.current!, { door: e.lock })).then(() => phaseRef.current === "hack" && setPhase("terminal"));
         } else setPhase("terminal");
       }
     };
-    Promise.all([import("@/lib/game/engine.ts"), import("@/lib/game/films.ts"), import("@/lib/game/textures.ts").then((x) => x.loadLook()), import("@/lib/game/people.ts").then((x) => x.loadPeople())])
-      .then(([{ Game }, scenes, look]) => {
+    Promise.all([import("@/lib/game/engine.ts"), import("@/lib/game/films.ts"), import("@/lib/game/textures.ts").then((x) => x.loadLook()), import("@/lib/game/people.ts").then((x) => x.loadPeople()), level.rocket ? import("@/lib/game/site.ts").then((x) => x.loadOutside()) : null])
+      .then(([{ Game }, scenes, look, , outside]) => {
         if (gone) return;
         films.current = scenes;
         const probe = document.createElement("canvas").getContext("webgl2");
         if (!probe) return setBroken("noGraphics");
         probe.getExtension("WEBGL_lose_context")?.loseContext();
-        game.current = new Game(canvas.current!, level, from, onEvent, { quality: graphics, difficulty: guarded, room: roomRef.current, look });
+        game.current = new Game(canvas.current!, level, from, onEvent, { quality: graphics, difficulty: guarded, room: roomRef.current, look, outside });
         if (cardRef.current) game.current.setCard(drawCard(cardRef.current, agentId));
         if (process.env.NEXT_PUBLIC_GAME_PEEK) Object.assign(window, { __game: game.current, __films: scenes });
         return game.current.warm().then(() => gone || setLoaded(true));
@@ -209,12 +234,12 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   // The radio in the agent's ear: HQ says what is coming, the agent answers. Nobody else hears it, and the game goes on meanwhile.
   const talk = useRef(0); // which conversation is going on: a newer one, or leaving the game, ends it
   const heard = useRef(-1);
-  const radio = useCallback(async (n: number) => {
+  const radio = useCallback(async (n: number, wait = 700) => {
     const mine = ++talk.current;
     const lines = p.radio[slug as keyof typeof p.radio]?.[n];
-    const on = () => talk.current === mine && phaseRef.current === "play";
+    const on = () => talk.current === mine && (phaseRef.current === "play" || phaseRef.current === "hack");
     heard.current = n;
-    await sleep(700);
+    await sleep(wait);
     for (const who of ["hq", "me"] as const) {
       const sound = game.current?.sound;
       if (!lines || !sound || !on()) break;
@@ -228,32 +253,68 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     if (talk.current === mine) setEar(null);
   }, [lang, p, slug]);
   useEffect(() => {
-    if (phase === "play") return;
+    if (phase === "play" || phase === "hack") return;
     talk.current++;
     setEar(null);
-    game.current?.sound.hush();
+    if (phase !== "done" || skipped.current) game.current?.sound.hush(); // the last words of an ending may be finished on the page after it
   }, [phase]);
 
-  const go = useCallback(() => {
+  const go = useCallback((wait?: number) => {
     setSaid(null);
     setCaught(null);
     setPhase("play");
     game.current?.play();
-    if (heard.current < openedRef.current) void radio(openedRef.current);
+    if (heard.current < openedRef.current) void radio(openedRef.current, wait);
   }, [setPhase, radio]);
+
+  const goRef = useRef(go);
+  goRef.current = go;
+
+  /** The button in the menu. The very first time, one sees the lights go out: saved before it starts, so that a reload doesn't show it again. */
+  const enter = async () => {
+    const g = game.current;
+    if (!g || !films.current || begun.current || openedRef.current > 0 || roomRef.current > 0) return go();
+    begun.current = true;
+    save(mainRef.current, 0);
+    g.ready();
+    setPhase("hack");
+    await films.current.lightsOut(g);
+    if (game.current && phaseRef.current === "hack") go();
+  };
+
+  /** Away from a camera: the arm goes down, and the tape plays on. */
+  const leaveCamera = async () => {
+    const g = game.current;
+    if (!g || !films.current || !hacking) return;
+    setPhase("hack");
+    await films.current.lowerArm(g, films.current.linkTo(g, { cam: hacking.cam }), g.cams[hacking.cam].off);
+    if (phaseRef.current === "hack") go();
+  };
 
   /** Away from a lock: the arm goes down first, if it was up. */
   const leave = async (n: number) => {
     const g = game.current;
     if (g && films.current && g.wrist.root.visible) {
       setPhase("hack");
-      await films.current.lowerArm(g, n, openedRef.current >= n);
+      await films.current.lowerArm(g, films.current.linkTo(g, { door: n }), openedRef.current >= n);
       if (phaseRef.current !== "hack") return;
     }
     if (n === 1 && level.printer && fresh.current) {
       fresh.current = false;
       void printed();
-    } else go();
+    } else await look();
+  };
+
+  /** Look what your code did: only right after a lock was opened. Everything is saved already. */
+  const look = async () => {
+    const g = game.current;
+    const n = news.current;
+    news.current = 0;
+    if (!g || !films.current || !n) return go();
+    setSaid(null);
+    setPhase("hack");
+    await films.current.reveal(g, n);
+    if (game.current && phaseRef.current === "hack") go(films.current.quiet(g, n) || undefined);
   };
 
   /** Somebody speaks: the recorded voice, and the words on the page. */
@@ -308,7 +369,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
   /** Lock 1 has just opened: out of the terminal, over to the printer. */
   const printed = async () => {
     const g = game.current;
-    if (!g || !films.current || !cardRef.current) return go();
+    if (!g || !films.current || !cardRef.current) return look();
     setHeld(false);
     setPhase("card");
     cue.current = (name) => {
@@ -316,7 +377,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       if (name === "hold") setHeld(true);
     };
     await films.current.printCard(g);
-    if (phaseRef.current === "card") go();
+    if (phaseRef.current === "card") await look();
   };
 
   // In training a catch is a lesson: show the card, hear the warning. Kept in a ref, because the engine holds on to its listener.
@@ -328,12 +389,13 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     const g = game.current!;
     if (!level.training || !films.current) return;
     if (!cardRef.current) g.setCard(drawCard(cardFrom({}), agentId));
-    const clip = `${by}${(times.current++ % 2) + 1}` as Voice;
+    const which = times.current++ % 2 ? 2 : 1;
+    const clip = `${by}${which}` as Voice;
     cue.current = (name) => {
       if (name === "feed") setCaught({ by, feed: true });
       if (name === "speak") void say(p.training[by], clip);
     };
-    void (by === "guard" ? films.current.askedByGuard(g) : films.current.askedByCamera(g));
+    void (by === "guard" ? films.current.askedByGuard(g, which) : films.current.askedByCamera(g));
   };
   const backToDoor = () => {
     game.current?.sound.hush();
@@ -385,6 +447,17 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     }
   }, [watchBoot]);
 
+  const [, setEdits] = useState(0);
+  const tryCamera = async (code: string) => {
+    try {
+      return await python.current!.program(code);
+    } catch (e) {
+      python.current?.restart();
+      if (python.current) watchBoot(python.current);
+      throw e;
+    }
+  };
+
   const solved = (facts: Facts) => {
     const n = openedRef.current + 1;
     if (lock !== n) return;
@@ -394,7 +467,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     }
     save(mainRef.current, n);
     game.current?.sound.good();
-    game.current?.solve(n);
+    news.current = n;
+    game.current?.solve(n, true);
   };
 
   /** The ending. main.py runs for real; the building, the boards and the cameras show what came out of it. */
@@ -424,8 +498,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
         if (name === "shot") setShot(n!);
         if (name === "vault") setShot(7);
         if (name === "sign") {
-          setShot(8);
-          void say(p.voice.hq, "vault");
+          setShot(-1); // nothing else on the page while HQ speaks
+          void say(p.voice.hq, "vault").then(() => (g.heard = true));
         }
       };
       const film = scenes.breakIn(g, result.picture, cardRef.current ?? cardFrom(result.facts), agentId);
@@ -454,7 +528,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     const wait = async (ms: number) => {
       for (let i = 0; i < ms && !skipped.current && game.current; i += 50) await sleep(50);
     };
-    g.lights(true); // the control room has its power back
+    g.bare = true; // still dark, but in real colour: only the big screen glows
     g.watch(true);
     const rows = (done: number) => (i: number): BoardRow => ({ state: i < done ? "ok" : i === done ? "now" : "wait", note: i < done ? (poll[i]?.note ?? "") : "" });
     const start = { label: "COUNTDOWN", text: `T-${count}`, color: "#f2b33d" };
@@ -465,6 +539,8 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
       if (!skipped.current) g.sound.beep();
       await wait(620);
     }
+    g.lights(true); // seven times GO: the base has its power back
+    await wait(400);
     if (!skipped.current) void say(p.flight.title, "go");
     await wait(2600);
     for (let n = count; n > 3; n--) {
@@ -488,7 +564,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
         if (name === "orbit") void say(p.flight.title, "orbit").then(() => (spoken = true));
         if (name === "wings") void (async () => {
           for (let i = 0; i < 40 && !spoken; i++) await sleep(100); // one at a time
-          if (game.current && phaseRef.current !== "caught") void say(p.flight.title, "wings");
+          if (game.current && phaseRef.current === "finale") void say(p.flight.title, "wings");
         })();
       };
       void scenes.fly(g, stages, (facts.rocket_name ?? "").trim().slice(0, 9));
@@ -503,13 +579,14 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     g.sound.hush();
     g.sound.quiet();
     setSaid(null);
-    if (level.rocket) g.skipTo(3 + films.current!.FLIGHT_SKIP + ((g.peek().film ?? 0) >= 3 + films.current!.FLIGHT_SKIP ? 14.1 : 0)); // once: to orbit, twice: to the flight log
+    if (level.rocket) g.skipTo(3 + films.current!.FLIGHT_SKIP + ((g.peek().film ?? 0) >= 3 + films.current!.FLIGHT_SKIP ? films.current!.ORBIT_SKIP : 0)); // once: to orbit, twice: to the flight log
     else g.cut();
   };
 
   const startOver = () => {
     roomRef.current = 0;
     cardRef.current = null;
+    begun.current = false;
     save(mainRef.current, 0);
     location.reload();
   };
@@ -555,7 +632,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
     <div className="game">
       <canvas ref={canvas} aria-label={words.canvasLabel} />
 
-      {goggles && phase !== "brief" && phase !== "paused" && phase !== "terminal" && <div className="game-tube" aria-hidden />}
+      {goggles && phase !== "brief" && phase !== "paused" && phase !== "terminal" && phase !== "camera" && <div className="game-tube" aria-hidden />}
       {phase === "play" && (
         <div className="game-hud">
           <div className="game-goal">
@@ -572,10 +649,12 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
             {crouch && <em>{p.crouching}</em>}
           </div>
           <span className="game-dot" aria-hidden />
-          {near !== null && <div className="game-use"><kbd>E</kbd> {level.terminals.some((x) => x.lock === near && x.wrist) ? p.hackIt : p.useIt}</div>}
-          {ear && <div className="game-radio" role="status"><b>{ear.who}</b> <bdi>{ear.text}</bdi></div>}
+          {can ? <div className="game-use"><kbd>E</kbd> {can === "guard" ? p.sleepIt : p.hackCam}</div>
+            : near !== null && busy ? <div className="game-use busy">{p.busy[busy]}</div>
+            : near !== null && <div className="game-use"><kbd>E</kbd> {level.terminals.some((x) => x.lock === near && x.wrist) ? p.hackIt : p.useIt}</div>}
         </div>
       )}
+      {ear && (phase === "play" || phase === "hack") && <div className="game-hud"><div className="game-radio" role="status"><b>{ear.who}</b> <bdi>{ear.text}</bdi></div></div>}
       {phase === "play" && alarm > 0.05 && <div className="game-edge" style={{ opacity: alarm }} aria-hidden />}
 
       {menu && (
@@ -609,7 +688,7 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
             )}
             <div className="actions">
               {!broken && !touch && (
-                <button type="button" className="btn btn-primary" onClick={go} disabled={!loaded} autoFocus>
+                <button type="button" className="btn btn-primary" onClick={() => void enter()} disabled={!loaded} autoFocus>
                   {phase === "paused" || opened > 0 ? p.resume : words.start}
                 </button>
               )}
@@ -669,6 +748,24 @@ export function PlayMission({ slug, number, title, agentId, files, guide, guideL
 
       {said && (phase === "card" || phase === "caught" || phase === "finale" || phase === "done") && (
         <div className={`game-said ${phase}${level.rocket ? " rocket" : ""}`} role="status"><b>{said.who}</b> <bdi>{said.text}</bdi></div>
+      )}
+
+      {phase === "camera" && hacking && (
+        <CameraHack
+          {...hacking}
+          code={programs.current.get(hacking.cam)!.code}
+          starting={boot === "wait"}
+          run={tryCamera}
+          onCode={(code) => {
+            programs.current.get(hacking.cam)!.code = code;
+            setEdits((n) => n + 1);
+          }}
+          onLooped={() => {
+            game.current?.loop(hacking.cam);
+            game.current?.sound.tape();
+          }}
+          onClose={() => void leaveCamera()}
+        />
       )}
 
       {phase === "terminal" && (

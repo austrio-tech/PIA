@@ -450,6 +450,7 @@ export class Wrist {
   readonly root = new THREE.Group();
   private left = new THREE.Group();
   private right = new THREE.Group();
+  private patch: THREE.Mesh;
   private canvas = document.createElement("canvas");
   private ink: CanvasRenderingContext2D;
   private texture: THREE.CanvasTexture;
@@ -515,6 +516,13 @@ export class Wrist {
     this.tip.set(-tip.x, tip.y, tip.z).addScaledVector(V(0, Math.cos(1), -Math.sin(1)), 0.78);
     this.right.add(new THREE.Mesh(mergeGeometries([other.build(), cut.build()]), soft));
 
+    const white = lit(new THREE.MeshStandardMaterial({ color: 0xe8eef2, roughness: 0.6 }), 0.2);
+    this.trash.push(white);
+    this.patch = new THREE.Mesh(new THREE.CylinderGeometry(1.05, 1.05, 0.14, 24), white);
+    this.patch.position.copy(this.tip);
+    this.patch.visible = false;
+    this.right.add(this.patch);
+
     this.left.scale.setScalar(0.01);
     this.right.scale.setScalar(0.01);
     this.root.add(this.left, this.right);
@@ -523,7 +531,7 @@ export class Wrist {
       if (o instanceof THREE.Mesh) this.trash.push(o.geometry);
     });
     this.root.name = "wrist";
-    this.draw((ctx, w, h) => drawLink(ctx, w, h, 1, "link", 0));
+    this.draw((ctx, w, h) => drawLink(ctx, w, h, "DOOR 1", "link", 0));
     this.pose(0, 0);
   }
 
@@ -534,6 +542,8 @@ export class Wrist {
   pose(k: number, clock: number, tap = 0) {
     k = clamp(k);
     this.root.visible = k > 0;
+    this.left.visible = true;
+    this.patch.visible = false;
     if (!k) return;
     const rise = smooth(k, 0, 0.92); // the elbow brings it up, then the wrist turns the screen to the eyes
     const roll = 1 - smooth(k, 0.22, 1);
@@ -562,6 +572,16 @@ export class Wrist {
     this.right.position.copy(point).sub(this.tip.clone().multiplyScalar(0.01).applyQuaternion(this.right.quaternion));
   }
 
+  /** Only the right hand, with a sleep patch on its finger: 0 out of sight, 1 as far forward as the arm goes. */
+  reach(k: number) {
+    this.root.visible = this.right.visible = this.patch.visible = k > 0;
+    this.left.visible = false;
+    if (k <= 0) return;
+    const e = smooth(k);
+    this.right.quaternion.setFromEuler(new THREE.Euler(-1.0 - 0.12 * e, 0.1, 0.42 - 0.12 * e, "ZYX"));
+    this.right.position.lerpVectors(V(0.2, -0.42, -0.2), V(0.015, 0.0, -0.47), e).sub(this.tip.clone().multiplyScalar(0.01).applyQuaternion(this.right.quaternion));
+  }
+
   /** Paints the screen. Call it only when the picture changes: every call sends the picture to the graphics card. */
   draw(paint: (ctx: CanvasRenderingContext2D, w: number, h: number) => void) {
     this.ink.save();
@@ -581,8 +601,8 @@ export class Wrist {
 const CODE = "ui-monospace, 'Cascadia Code', Consolas, monospace";
 const TEXT = "Inter, 'Segoe UI', system-ui, sans-serif";
 
-/** The unit is reaching for a door (k: 0 to 1, how far it is), or has just opened it (k: 0 to 1, the padlock springs open). English in both languages, like the card. */
-export function drawLink(ctx: CanvasRenderingContext2D, w: number, h: number, door: number, state: "link" | "open", k: number) {
+/** The unit is reaching for a door or a camera (k: 0 to 1, how far it is), or has just opened it (k: 0 to 1, the padlock springs open). English in both languages, like the card. */
+export function drawLink(ctx: CanvasRenderingContext2D, w: number, h: number, name: string, state: "link" | "open", k: number, word = "OPEN") {
   k = clamp(k);
   const open = state === "open";
   const main = open ? "#3ddc8f" : "#f2b33d";
@@ -605,7 +625,7 @@ export function drawLink(ctx: CanvasRenderingContext2D, w: number, h: number, do
   ctx.textAlign = "left";
   ctx.fillStyle = main;
   ctx.font = `700 ${4.6 * u}px ${TEXT}`;
-  ctx.fillText(`DOOR ${door}`, 5 * u, 6 * u);
+  ctx.fillText(name, 5 * u, 6 * u);
   ctx.textAlign = "right";
   ctx.fillStyle = "#8b97a7";
   ctx.font = `600 ${3.6 * u}px ${CODE}`;
@@ -683,7 +703,7 @@ export function drawLink(ctx: CanvasRenderingContext2D, w: number, h: number, do
   ctx.textAlign = "center";
   ctx.fillStyle = open ? main : "#e6ebf1";
   ctx.font = `700 ${open ? 9 * u : 7.4 * u}px ${TEXT}`;
-  ctx.fillText(open ? `DOOR ${door} OPEN` : `Linking to door ${door}`, w / 2, h * 0.79, w * 0.92);
+  ctx.fillText(open ? `${name} ${word}` : `Linking to ${name.toLowerCase()}`, w / 2, h * 0.79, w * 0.92);
   ctx.fillStyle = "#8b97a7";
   ctx.font = `600 ${4.6 * u}px ${CODE}`;
   ctx.fillText(open ? "LINK CLOSED" : k < 1 ? `${Math.round(k * 100)}%` : "LINKED", w / 2, h * 0.855);

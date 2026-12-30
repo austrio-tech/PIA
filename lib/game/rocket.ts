@@ -6,16 +6,30 @@ import { Satellite } from "./satellite.ts";
 import { smoke } from "./textures.ts";
 
 export const IGNITION = 1.8; // seconds of fire before it moves
-export const CLIMB = 27; // seconds from lift-off to orbit
-export const ORBIT = 14; // seconds in orbit before the flight log: the satellite comes out
+export const CLIMB = 42; // seconds from lift-off to orbit
+export const ORBIT = 25; // seconds in orbit before the flight log: the satellite comes out, and hears something
+const RETREAT = 5; // seconds after the engine stopped: the satellite is out, the rocket leaves it
 const HULL = [0.95, 9.05]; // from, to
 
-/** Where the flight is, t seconds after ignition. The same curves as the mission's own flight. */
+/** How high the rocket is in the game, in metres, `up` seconds after lift-off. Slow off the pad, then faster and faster, and at the end it swings into its orbit without a jolt. */
+export function heightAt(up: number) {
+  up = Math.max(0, up);
+  const slow = CLIMB - 16;
+  const u = up < slow ? up : Math.min(up, CLIMB) - (Math.min(up, CLIMB) - slow) ** 2 / 32;
+  const k = Math.min(1, u / 20);
+  return 0.62 * u * u * (1 + 26 * (k * k * (3 - 2 * k)) ** 2);
+}
+const TOP = heightAt(CLIMB);
+/** When a stage falls away (share of the flight): the first one high up, where the air is nearly gone. */
+const FIRST = 0.42, LAST = 0.65;
+
+/** Where the flight is, t seconds after ignition. The altitude is what one sees out of the window, as if the orbit were 408 km high. */
 export function flightAt(t: number, stages: number) {
   const share = Math.max(0, Math.min(1, (t - IGNITION) / CLIMB));
+  const drops = Array.from({ length: stages - 1 }, (_, i) => (stages < 3 ? FIRST : FIRST + ((LAST + 0.03 * Math.max(0, stages - 3) - FIRST) * i) / (stages - 2)));
   return {
-    share, seconds: Math.round(share * 510), altitude: 408 * share ** 1.6, speed: Math.round(27600 * share ** 1.5), fuel: 1 - share,
-    dropped: Math.min(stages - 1, Math.floor(share * stages + 1e-6)),
+    share, seconds: Math.round(share * 510), altitude: (408 * heightAt(t - IGNITION)) / TOP, speed: Math.round(27600 * share ** 1.5), fuel: 1 - share,
+    dropped: drops.filter((d) => share >= d).length,
   };
 }
 
@@ -26,6 +40,7 @@ export class Rocket {
   private pieces = new Map<RocketPart, Piece>();
   private names: THREE.Mesh[] = [];
   private flame = new THREE.Group();
+  private burn = { value: 0 }; // the fire's own clock
   private fire = new THREE.PointLight(0xffa040, 0, 30, 1.4);
   private smoke: THREE.Sprite[] = [];
   private ghostLine = new THREE.LineBasicMaterial({ color: 0x7fe0ff, transparent: true, opacity: 0.9, fog: false, toneMapped: false });
@@ -34,6 +49,8 @@ export class Rocket {
   private away: { g: THREE.Group; t: number; spin: number }[] = [];
   private stages = 3;
   private last = 0;
+  private behind = 0; // how far it has backed away from the satellite
+  private puffs: THREE.Sprite[] = []; // the small jets it does that with
   readonly paint: THREE.MeshPhysicalMaterial;
   readonly satellite: Satellite;
 
@@ -139,13 +156,7 @@ export class Rocket {
     }, tower);
 
     // Fire and smoke, asleep until lift-off.
-    const flameMat = (color: number, opacity: number) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
-    for (const [r, h, c, o] of [[0.85, 5.5, 0xff6a1a, 0.5], [0.55, 4, 0xffb040, 0.65], [0.3, 2.6, 0xffffff, 0.8]] as const) {
-      const f = new THREE.Mesh(new THREE.ConeGeometry(r, h, 28, 1, true), flameMat(c, o));
-      f.rotation.x = Math.PI;
-      f.position.y = -h / 2 + 0.1;
-      this.flame.add(f);
-    }
+    for (const [r, h, edge, core, soft, power] of [[1, 8.5, 0xff4a12, 0xffa348, 1.6, 1.5], [0.62, 5.2, 0xff9a3c, 0xfff0cf, 1.1, 3.2]] as const) this.flame.add(new THREE.Mesh(plume(r, h), burning(this.burn, edge, core, soft, power)));
     this.flame.visible = false;
     this.root.add(this.flame);
     this.fire.position.y = -1.5;
@@ -157,6 +168,13 @@ export class Rocket {
       s.visible = false;
       scene.add(s);
       this.smoke.push(s);
+    }
+
+    for (let i = 0; i < 12; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: puff, color: 0xdfe8f4, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+      s.visible = false;
+      this.root.add(s);
+      this.puffs.push(s);
     }
 
     for (const [name, p] of this.pieces) {
@@ -224,9 +242,10 @@ export class Rocket {
     this.root.localToWorld(to.set(0.35, -6, 0.1));
   }
 
+  /** Where the flight is: the middle of the rocket, and in orbit the place where it was when the engine stopped. */
   get centre() {
     this.root.updateMatrixWorld();
-    return this.root.localToWorld(new THREE.Vector3(0, 8, 0));
+    return this.root.localToWorld(new THREE.Vector3(0, 8 + this.behind, 0));
   }
 
   /** The name, from top to bottom, on all four sides. `room`: how much of the hull it may cover. */
@@ -288,14 +307,15 @@ export class Rocket {
     this.last = t;
     this.pieces.get("fuel")!.real.visible = false; // inside the hull
     const up = Math.max(0, t - IGNITION);
-    const rise = 0.62 * up * up; // metres in the game: 450 at the end
+    const rise = heightAt(up);
     const shake = t < IGNITION + 1 ? 0.03 : 0.01;
     this.root.position.y = this.base + rise;
+    this.behind = 0;
     this.root.position.x += (Math.random() - 0.5) * shake - (this.root.position.x - this.home.x) * 0.2;
     // Leans over towards the horizon, like every rocket on its way to orbit.
-    const lean = Math.max(0, Math.min(1, (up - 6) / (CLIMB - 6)));
+    const lean = Math.max(0, Math.min(1, (up - 7) / (CLIMB - 9)));
     this.root.rotation.z = -1.35 * lean * lean * (3 - 2 * lean);
-    this.root.rotation.y = up * 0.02;
+    this.root.rotation.y = up * 0.015;
     const { dropped } = flightAt(t, this.stages);
     let loose = 0;
     if (dropped > this.away.length) {
@@ -315,11 +335,12 @@ export class Rocket {
     const power = Math.min(1, t / IGNITION) * (loose || this.away.at(-1)?.t! < 0.5 ? 0.15 : 1);
     this.flame.position.y = this.away.length ? HULL[0] + ((HULL[1] - HULL[0]) / this.stages) * this.away.length - 0.7 : 0;
     const thin = 1 + 0.9 * (up / CLIMB); // less air, wider flame
-    this.flame.scale.set(thin, power * (0.85 + Math.random() * 0.3), thin);
+    this.burn.value = t;
+    this.flame.scale.set(thin, power * (0.96 + 0.05 * Math.sin(t * 47) + Math.random() * 0.05), thin);
     this.fire.position.y = this.flame.position.y - 1.5;
     this.fire.intensity = burning ? 150 * power * (0.8 + Math.random() * 0.4) : 0;
     this.smoke.forEach((s, i) => {
-      const age = t - 0.4 - i * 0.05;
+      const age = (t - 0.4 - i * 0.05) * 0.8;
       s.visible = age > 0 && age < 11;
       if (!s.visible) return;
       const a = i * 2.4;
@@ -336,9 +357,24 @@ export class Rocket {
     return loose;
   }
 
-  /** In orbit, t seconds after the engine stopped: the nose opens and the satellite comes out. */
+  /** In orbit, t seconds after the engine stopped: the nose opens, the satellite comes out, and the rocket backs away from it. */
   release(t: number) {
     if (t <= 0) return "";
+    // Slowly at first, then at a steady 6 metres a second: by the time the wings open it is far behind.
+    const back = Math.max(0, t - RETREAT);
+    const far = back < 5 ? 0.6 * back * back : 15 + 6 * (back - 5);
+    const axis = new THREE.Vector3(0, 1, 0).applyQuaternion(this.root.quaternion);
+    this.root.position.addScaledVector(axis, this.behind - far);
+    this.behind = far;
+    this.satellite.root.position.y = far; // it stays where it was let go
+    this.puffs.forEach((p, i) => {
+      const age = (back * 1.7 + i / this.puffs.length) % 1;
+      p.visible = back > 0 && back < 4.5;
+      const a = (i % 4) * (Math.PI / 2) + 0.7;
+      p.position.set(Math.cos(a) * (1.1 + age * 0.5), 9.2 + age * 2.2, Math.sin(a) * (1.1 + age * 0.5));
+      p.scale.setScalar(0.25 + age * 1.1);
+      (p.material as THREE.SpriteMaterial).opacity = 0.5 * (1 - age);
+    });
     this.pieces.get("nose")!.real.children[0].visible = false; // two halves take the cone's place
     for (const m of this.pieces.get("antenna")!.real.children.slice(0, 2)) m.visible = false;
     return this.satellite.step(t);
@@ -348,6 +384,38 @@ export class Rocket {
     return (this.spot ??= { x: this.root.position.x, z: this.root.position.z });
   }
   private spot?: { x: number; z: number };
+}
+
+/** The shape of the fire below an engine: narrow at the nozzle, then wider, and a long tail. */
+function plume(r: number, h: number) {
+  const n = 18;
+  return new THREE.LatheGeometry(Array.from({ length: n + 1 }, (_, i) => {
+    const k = i / n;
+    return new THREE.Vector2(Math.max(0.02, r * (0.62 + 1.5 * k * (1 - k) - 0.55 * k * k)), 0.1 - h * k);
+  }), 28);
+}
+
+/** Fire: bright where one looks through a lot of it, soft at the sides, streaming downwards and fading into nothing at its end. */
+function burning(time: { value: number }, edge: number, core: number, soft: number, power: number) {
+  return new THREE.ShaderMaterial({
+    uniforms: { time, edge: { value: new THREE.Color(edge) }, core: { value: new THREE.Color(core) }, soft: { value: soft }, power: { value: power } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    vertexShader: "varying vec2 at; varying vec3 n, v; void main() { at = uv; n = normalMatrix * normal; vec4 p = modelViewMatrix * vec4(position, 1.0); v = -p.xyz; gl_Position = projectionMatrix * p; }",
+    fragmentShader: /* glsl */ `
+      uniform float time, soft, power; uniform vec3 edge, core; varying vec2 at; varying vec3 n, v;
+      float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+      float noise(vec2 x) { vec2 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f); return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+      void main() {
+        float a = at.x * 6.2832, along = at.y;
+        float streaks = noise(vec2(cos(a) * 4.0 + 9.0, sin(a) * 4.0 + along * 7.0 - time * 16.0)) * 0.6 + noise(vec2(cos(a) * 9.0 + 30.0, sin(a) * 9.0 + along * 11.0 - time * 27.0)) * 0.4;
+        float thick = pow(abs(dot(normalize(n), normalize(v))), soft);
+        float tail = pow(1.0 - along, 1.5) * smoothstep(0.0, 0.03, along);
+        float light = thick * tail * mix(1.0, 0.35 + 1.3 * streaks, min(1.0, 0.25 + along * 1.3));
+        gl_FragColor = vec4(mix(edge, core, clamp(light * 1.5 - along * 0.4, 0.0, 1.0)) * light * power, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 }
 
 function clockFace() {

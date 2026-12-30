@@ -76,6 +76,92 @@ export function weave() {
   return t;
 }
 
+/** Less light reaches the corners under the ceiling and above the floor, and dirt gathers there. */
+function corners(g: CanvasRenderingContext2D, w: number, h: number) {
+  for (const [from, to, dark] of [[0, h * 0.2, 0.62], [h, h * 0.8, 0.5]]) {
+    const s = g.createLinearGradient(0, from, 0, to);
+    s.addColorStop(0, `rgba(0,0,0,${dark})`);
+    s.addColorStop(0.35, `rgba(0,0,0,${dark * 0.4})`);
+    s.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = s;
+    g.fillRect(0, 0, w, h);
+  }
+}
+
+/** A concrete column: the lines its mould left, a painted band, and what people and trolleys did to it. */
+export function pillar(stripe = "#c08a2a") {
+  const [c, g] = canvas(1024, 768);
+  g.fillStyle = "#6d7378";
+  g.fillRect(0, 0, 1024, 768);
+  for (let i = 0; i < 60; i++) {
+    const [x, y, r] = [Math.random() * 1024, Math.random() * 768, 40 + Math.random() * 120];
+    const s = g.createRadialGradient(x, y, 0, x, y, r);
+    s.addColorStop(0, `rgba(${Math.random() > 0.5 ? "28,32,36" : "168,172,174"},0.13)`);
+    s.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = s;
+    g.fillRect(0, 0, 1024, 768);
+  }
+  for (const y of [190, 380]) (g.fillStyle = "rgba(0,0,0,.4)"), g.fillRect(0, y, 1024, 3), (g.fillStyle = "rgba(255,255,255,.12)"), g.fillRect(0, y + 3, 1024, 2);
+  for (const x of [250, 762]) (g.fillStyle = "rgba(0,0,0,.3)"), g.fillRect(x, 0, 3, 768);
+  g.fillStyle = stripe;
+  g.fillRect(0, 462, 1024, 9);
+  for (let i = 0; i < 26; i++) { // black and yellow at the foot, half worn away
+    g.fillStyle = i % 2 ? "#17191b" : "#a88420";
+    g.beginPath();
+    for (const [x, y] of [[0, 700], [40, 700], [10, 768], [-30, 768]]) g.lineTo(i * 39.4 + x, y);
+    g.fill();
+  }
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = `rgba(${Math.random() > 0.4 ? "96,101,105" : "25,27,29"},${Math.random() * 0.55})`;
+    g.fillRect(Math.random() * 1024, 470 + Math.random() ** 0.5 * 298, 2 + Math.random() * 26, 1 + Math.random() * 3);
+  }
+  for (let i = 0; i < 30; i++) { // water ran down here once
+    const s = g.createLinearGradient(0, 0, 0, 200 + Math.random() * 300);
+    s.addColorStop(0, "rgba(20,24,26,.28)");
+    s.addColorStop(1, "rgba(20,24,26,0)");
+    g.fillStyle = s;
+    g.fillRect(Math.random() * 1024, 0, 3 + Math.random() * 12, 520);
+  }
+  corners(g, 1024, 768);
+  grain(g, 1024, 768, 9000, 0.05);
+  return toTexture(c);
+}
+
+/** The silo's lining: riveted steel sheets, two by two, streaked by years of rain. */
+export function sheets() {
+  const [c, g] = canvas(512, 512);
+  for (const [x, y, tone] of [[0, 0, 98], [256, 0, 91], [0, 256, 90], [256, 256, 101]]) {
+    g.fillStyle = `rgb(${tone - 6},${tone + 2},${tone + 9})`;
+    g.fillRect(x, y, 256, 256);
+    const s = g.createLinearGradient(0, y, 0, y + 256);
+    s.addColorStop(0, "rgba(0,0,0,.32)");
+    s.addColorStop(0.18, "rgba(0,0,0,.05)");
+    s.addColorStop(1, "rgba(255,255,255,.05)");
+    g.fillStyle = s;
+    g.fillRect(x, y, 256, 256);
+    g.strokeStyle = "rgba(8,10,13,.8)";
+    g.lineWidth = 4;
+    g.strokeRect(x, y, 256, 256);
+    for (let i = 0; i < 6; i++)
+      for (const [px, py] of [[22 + i * 42.5, 14], [22 + i * 42.5, 242]]) {
+        g.fillStyle = "rgba(0,0,0,.5)";
+        g.fillRect(x + px - 3, y + py - 2, 7, 7);
+        g.fillStyle = "rgba(205,214,222,.5)";
+        g.fillRect(x + px - 3, y + py - 3, 5, 5);
+      }
+  }
+  for (let i = 0; i < 46; i++) {
+    const y = Math.random() * 512;
+    const s = g.createLinearGradient(0, y, 0, y + 200);
+    s.addColorStop(0, `rgba(${Math.random() > 0.35 ? "18,20,22" : "92,58,32"},.3)`);
+    s.addColorStop(1, "rgba(18,20,22,0)");
+    g.fillStyle = s;
+    g.fillRect(Math.random() * 512, y, 2 + Math.random() * 9, 200);
+  }
+  grain(g, 512, 512, 6000, 0.05);
+  return toTexture(c);
+}
+
 export function wall(base = "#5d6873", panel = "#38424d", stripe = "#c08a2a") {
   const [c, g] = canvas(512, 768);
   g.fillStyle = base;
@@ -93,6 +179,7 @@ export function wall(base = "#5d6873", panel = "#38424d", stripe = "#c08a2a") {
   g.fillStyle = stripe;
   g.fillRect(0, 462, 512, 9);
   grain(g, 512, 768, 9000, 0.05);
+  corners(g, 512, 768);
   g.strokeStyle = "rgba(0,0,0,0.45)";
   g.lineWidth = 3;
   g.strokeRect(1, 1, 510, 766);

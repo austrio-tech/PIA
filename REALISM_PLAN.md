@@ -39,7 +39,7 @@ Tiers: **low**, **medium** (the default) and **high** are the player's Graphics 
 | 11 | Lens finish | Smooth edges (SMAA), a little film grain (0.05) and slightly dark picture corners. Low has no SMAA: it has the browser's own edge smoothing only if the game was opened on Low | `set()` in `look.ts` | Medium, high |
 | 12 | Rocket paint | A clear coat over the white paint | `paint` in `rocket.ts` | All |
 | 13 | Heat shimmer | The air shakes around the engines, only while they burn | `HeatHaze` in `haze.ts`; switched on by `fly()` in `films.ts` | Medium, high |
-| 14 | Fire and smoke | Three glowing cones, a flickering light and 90 smoke pictures that spread out above the silo | `fly()` in `rocket.ts`; `smoke()` in `textures.ts` | All |
+| 14 | Fire and smoke | Two soft flames drawn by a small shader (`plume()` and `burning()`: bright in the middle, streaming, fading at the end), a flickering light and 90 smoke pictures that spread out above the silo | `fly()` in `rocket.ts`; `smoke()` in `textures.ts` | All |
 | 15 | The world outside | The launch site, clouds, the curved Earth with town lights, the band of air, sunrise and stars. All made in code, and shown only during the flight. Grey mist hides the swap from launch site to Earth | `Sky` in `sky.ts` | All |
 | 15b | Satellite | The nose opens in two, a satellite in gold foil slides out and unfolds eight solar panels and a dish | `satellite.ts` | All |
 | 16 | Gold vault picture | Gold blocks build the picture the student unsealed, line by line | `breakIn()` in `films.ts` | All |
@@ -114,7 +114,8 @@ Everything is served from the site, except Python itself. Sizes are the files as
 | Worn concrete floor | `floor-color`, `floor-normal`, `floor-rough` | 69 + 54 + 50 KB = 173 KB | CC0, Poly Haven |
 | Metal plate | `steel-color`, `steel-normal`, `steel-rough` | 30 + 11 + 20 KB = 61 KB | CC0, Poly Haven |
 | Wood planks | `wood-color`, `wood-normal`, `wood-rough` | 88 + 80 + 16 KB = 184 KB | CC0, Poly Haven |
-| **All surfaces** | 12 WebP files | **1,009 KB** | Links in `LICENSES.txt` |
+| Dry ground, metal sheets, asphalt (mission 02 only) | `ground-*`, `sheet-*`, `asphalt-color` | 92 KB | CC0, Poly Haven |
+| **All surfaces** | 17 WebP files | **1.1 MB** | Links in `LICENSES.txt` |
 | People: three guards and the agent | `public/game/people/*.glb` | 4.1 MB | Microsoft Rocketbox, MIT: keep `LICENSES.txt` with them |
 | English voices | `public/game/voice/en/` | 1.7 MB | Kokoro, Apache-2.0 |
 | Arabic voices | `public/game/voice/ar/` | 1.9 MB | OmniVoice, CC-BY-NC: replace before the site has ads or fees |
@@ -143,3 +144,66 @@ can't be compared one to one with the numbers from before.
 - **High is for a PC with a real graphics card.** On the test PC it is too slow, and the game turns itself down.
 - **Medium in mission 02 is below the goal at the glass** in some runs: it looks at the whole silo and the rocket at once. Low is there for that.
 - Torchlight was checked at every step of every guard's round, on all three settings, with 0 to 7 doors open: no point of light lies behind a wall.
+
+## Second round (2026-12-30): short films and the things that looked least real
+
+The films follow the "now" list in `_instructor/briefings/002_game_script.md`. No download, no new library, no new text on the screen.
+
+### Films
+
+| # | What the player sees | Where |
+|---|---|---|
+| 1 | HQ's last line in mission 01 is finished: it used to stop after 4.9 of 9.9 seconds. Meanwhile the camera goes in on the name plate. It waits for the voice at most 18 seconds | `breakIn()`, `finale()` |
+| 2 | After each lock: the rocket part goes in, or the wires connect, then the door opens (2.2 to 3.5 s, once). The door's sound comes with the picture | `reveal()`, `release()` |
+| 3 | At a new mission the lights go out, then the goggles come on (3.4 s, once) | `lightsOut()` |
+| 4 | Lantern raises its dish, swings it round, stops dead, and an amber lamp starts to knock. The orbit shot is 5 s longer | `satellite.ts`, `ORBIT` |
+| 5 | The launch poll starts in the dark; the building's lights come on after the seventh GO | `liftOff()` |
+| 6 | The guard lies still, and the agent breathes out | `putToSleep()` |
+| 7 | The guard's lunch break is heard through the door | `quiet()`, `leaves()` in `sound.ts` |
+| 8 | A hacked camera is seen from close by, nods once and beeps (2.6 s instead of 1.6) | `lowerArm()` |
+| 9 | One guard shakes his head at the line about nobody telling him anything, the other tilts his | `askedByGuard()` |
+| 10 | Replay camera 6 is longer: the guard stops level with the hidden agent, looks away, walks on | `breakIn()` |
+| 11 | The picture shakes at lift-off, less and less with distance. Off when the computer asks for less motion | `fly()` |
+
+Progress is saved before each film. None runs after a catch, a pause or a reload.
+
+### What looked least real, and what was done
+
+| Problem | Now | Where |
+|---|---|---|
+| Nothing touched the floor, everything seemed to float | Soft dark rims under crates, pillars, desks, walls and guards, worked out once and drawn in one call. Walls are darker near floor and ceiling | `contact.ts`, `corners()` in `textures.ts` |
+| Pillars were plain grey tubes | Concrete with mould lines, stains, a stripe and a worn warning band | `pillar()` in `textures.ts` |
+| The rocket's fire was three hard cones | Soft streaming flames | `rocket.ts` |
+| The silo was flat and too bright | Riveted, streaked steel sheets at their real size, and less light during the launch | `sheets()`, `silo()`, `fly()` |
+| The light over the next desk hid its screen in night vision | It fades upwards and is weaker with the goggles on | `marker()` in `engine.ts` |
+
+Also: crates differ a little in colour, the air duct is made of sheets, and the launch board leaves room for the subtitle above it.
+
+**Light through walls:** the moonlight in the silo reached rooms that can't see the silo, and lamps of a neighbouring room could light this one. Now the moonlight is off unless the silo is in
+sight, and only lamps on a square in sight get a real light. One case is left: with a door open, a lamp seen through the doorway still has no shadow, so it can also light a little of the wall beside it.
+
+### Tried or thought of, and left out
+
+| Idea | Why not |
+|---|---|
+| Smoke trail behind the rocket | Big see-through pictures on top of each other are what this graphics chip is slowest at |
+| Shadows for the silo's moonlight | A lamp that shines all round needs the scene drawn six more times |
+| Ambient occlusion on Medium instead of the dark rims | Tried in the first round: 9 of 31 frames a second |
+| Mission 02's own "caught" scene | Planned for later |
+
+### Speed
+
+Frames per second in the eight rooms, same PC, same window, guards walking.
+
+| Where | Before | After |
+|---|---|---|
+| Mission 01 rooms, Medium | 36-56 | 60 (an earlier run: 34-55) |
+| Mission 02 rooms, Medium | 38-60 | 42-60 (earlier runs: 23-60 and 43-60) |
+| Mission 01 rooms, Low | 60 | 60 |
+| Mission 02 rooms, Low | 42-60 | 60 |
+| Mission 01 ending, Medium | 41-59 | 37-60 (two earlier runs: 26-53) |
+| Mission 02 ending, Medium | 41-60, slowest at the launch pad | 32-54 up to the climb, then not measured again; earlier runs 36-60 for the whole flight |
+
+- The PC had other programs open, and the same room differed by up to 30 frames between two runs. So this shows that nothing became clearly slower in the rooms, not that they became faster.
+- The dark rims switched on and off in one session, in turn: no difference (three pairs, each within 3 frames).
+- The launch pad gave 32-37 in the last run, 36-43 in the runs before it, and 41-43 before this work. It may be a little slower now; that is within what this PC does by itself.

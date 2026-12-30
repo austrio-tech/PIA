@@ -1,5 +1,5 @@
 // Real Python for the game: Pyodide in a worker, so a slow or endless program never freezes the page.
-// In:  { type: "init", files, flag }   { type: "check" | "ending", id, main }
+// In:  { type: "init", files, flag }   { type: "check" | "ending" | "program", id, main }
 // Out: { type: "ready" }   { type: "done", id, result }   { type: "limit", seconds }   { type: "fatal" }
 
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/";
@@ -36,7 +36,7 @@ onmessage = async ({ data: m }) => {
     if (m.type === "init") return await init(m);
     if (flag) flag[0] = 0;
     const kit = py.pyimport("kit");
-    const result = m.type === "check" ? JSON.parse(kit.check(m.main)) : JSON.parse(kit.ending(m.main));
+    const result = JSON.parse(kit[m.type](m.main));
     say({ type: "done", id: m.id, result });
   } catch (e) {
     say({ type: "fatal", id: m.id, message: String(e).slice(-600) });

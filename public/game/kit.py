@@ -128,6 +128,30 @@ def check(main):
     })
 
 
+def program(code):
+    """A small program that isn't main.py (the ones inside the cameras): what it leaves behind, or the error it stopped with."""
+    out, said = {"values": {}, "error": "", "stopped": False, "printed": ""}, io.StringIO()
+    names = {"__name__": "camera"}
+    try:
+        with contextlib.redirect_stdout(said), contextlib.redirect_stderr(io.StringIO()):
+            exec(compile(code, "camera.py", "exec"), names)
+    except KeyboardInterrupt:
+        out["stopped"] = True
+    except SyntaxError as e:
+        out["error"] = f"Line {e.lineno}: {type(e).__name__}: {e.msg}"
+    except (Exception, SystemExit) as e:
+        at = e.__traceback__
+        while at.tb_next and at.tb_next.tb_frame.f_code.co_filename == "camera.py":
+            at = at.tb_next
+        line = f"Line {at.tb_next.tb_lineno}: " if at.tb_next else f"Line {at.tb_lineno}: " if at.tb_frame.f_code.co_filename == "camera.py" else ""
+        out["error"] = f"{line}{type(e).__name__}: {e}"[:300]
+    for name, value in names.items():
+        if not name.startswith("_") and isinstance(value, (bool, int, float, complex, str, type(...))):
+            out["values"][name] = {"type": type(value).__name__, "text": str(value)[:200]}
+    out["printed"] = said.getvalue()[:2000]
+    return json.dumps(out)
+
+
 def ending(main):
     """`python main.py`, for real. The game shows the result as film and dashboards, so what it needs is the student's
     values and what the mission's own engine makes of them: the unsealed picture, or what every station says."""

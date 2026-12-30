@@ -2,9 +2,14 @@
 
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { glow } from "./textures.ts";
 
-const OPEN = 0.8, OUT = 2.2, WINGS = 6.6, DISH = 9.6; // seconds after the engine stops
+const OPEN = 0.8, OUT = 2.2, WINGS = 9.5, DISH = 13; // seconds after the engine stops
+const LISTEN = 14.2; // the dish swings round and stops dead: it has heard something
+export const KNOCK = 15; // and from now on somebody is sending
 const FACE = -1.08; // turned so that the orbit camera (films.ts) sees the nose part to the sides and the wings from the front
+const LAMP = [0.2, 0.42, 0.37] as const;
+const MAST = 0.42; // what carries the dish clear of the body
 const PANELS = 4, WIDE = 0.78, TALL = 1.05;
 const ease = (k: number) => ((k = Math.max(0, Math.min(1, k))), k * k * (3 - 2 * k));
 
@@ -54,7 +59,10 @@ export class Satellite {
   private body = new THREE.Group();
   private hinges: { g: THREE.Group; shut: number; n: number }[] = [];
   private dish = new THREE.Group();
+  private mast: THREE.Mesh;
   private lamp = new THREE.MeshBasicMaterial({ color: 0xff4040 });
+
+  private spark = new THREE.SpriteMaterial({ map: glow(), transparent: true, opacity: 0, depthWrite: false, depthTest: false, fog: false, blending: THREE.AdditiveBlending });
 
   /** In the rocket's own measures: the nose stands on y 10.45. */
   constructor(nose: THREE.Material, steel: THREE.Material) {
@@ -115,7 +123,13 @@ export class Satellite {
     add(new THREE.SphereGeometry(0.035, 12, 8).translate(0, 0.45, 0), gold, this.dish);
     this.dish.position.y = 0.56;
     this.body.add(this.dish);
-    add(new THREE.SphereGeometry(0.03, 12, 8).translate(0.3, 0.6, 0.3), this.lamp);
+    this.mast = add(new THREE.CylinderGeometry(0.03, 0.03, 1, 10).translate(0, 0.5, 0), grey);
+    this.mast.position.y = 0.56;
+    add(new THREE.SphereGeometry(0.035, 12, 8).translate(...LAMP), this.lamp); // on the side the orbit camera sees
+    const halo = new THREE.Sprite(this.spark);
+    halo.position.set(...LAMP);
+    halo.scale.setScalar(0.9);
+    this.body.add(halo);
     this.root.add(this.body);
     this.step(0);
   }
@@ -132,16 +146,24 @@ export class Satellite {
     this.halves.forEach((h, i) => {
       const s = i ? -1 : 1; // the first half is the one on +x
       h.rotation.z = -s * (0.95 * open + gone * 0.07);
-      h.position.set(s * (0.25 * open + gone * 0.62), 10.45 + gone * 0.2, 0);
+      h.position.set(s * (0.25 * open + gone * 0.9), 10.45 - gone * gone * 0.12, 0); // out of the way, and behind
       h.visible = t < 22;
     });
     const out = ease((t - OUT) / 4.2);
-    this.body.position.y = 11.02 + out * 3.6 + Math.max(0, t - OUT - 4) * 0.05;
+    this.body.position.y = 11.02 + out * 3.6 + Math.max(0, t - OUT - 4) * 0.08;
     this.body.rotation.y = FACE - 0.5 + 0.3 * ease((t - OUT - 1) / 6);
     this.body.scale.setScalar(0.62 + 0.38 * out);
     for (const h of this.hinges) h.g.rotation.y = h.shut * (1 - ease((t - WINGS - h.n * 0.5) / 1.3));
-    this.dish.scale.setScalar(Math.max(0.05, ease((t - DISH) / 1)));
-    this.lamp.color.set(t > DISH ? (t % 1 < 0.5 ? 0x5dffa0 : 0x0b2a18) : 0xff4040);
+    const up = ease((t - DISH) / 1);
+    this.dish.scale.setScalar(Math.max(0.05, up));
+    this.mast.scale.y = Math.max(0.01, up * MAST);
+    this.dish.position.y = 0.56 + up * MAST;
+    const swing = Math.max(0, Math.min(1, (t - LISTEN) / 0.9));
+    this.dish.rotation.set(0.25 * swing ** 2, 0, -0.7 * swing ** 2); // faster and faster, and then not at all
+    if (t > KNOCK) this.lamp.color.setRGB(6, 2.6, 0.25).multiplyScalar((t * 4) % 1 < 0.5 ? 1 : 0.02);
+    else this.lamp.color.set(t > DISH ? (t % 1 < 0.5 ? 0x5dffa0 : 0x0b2a18) : 0xff4040);
+    this.spark.color.copy(this.lamp.color);
+    this.spark.opacity = t > DISH ? (t > KNOCK ? 0.8 : 0.35) : 0;
     return t > WINGS + 0.4 ? "wings" : t > OUT + 0.5 ? "satellite" : "";
   }
 }

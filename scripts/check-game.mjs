@@ -4,6 +4,7 @@
 //   npm run check:game
 
 import { allLevels, CELL } from "../lib/game/levels.ts";
+import { programFor } from "../lib/game/camera.ts";
 import { partsOf } from "../lib/game/mainFile.ts";
 import { cellOf, mid, standAt, World } from "../lib/game/world.ts";
 
@@ -62,6 +63,16 @@ for (const level of allLevels()) {
       const a = { x: mid(g.path[0].x), y: 1.7, z: mid(g.path[0].z) };
       const b = { x: mid(from.x), y: 1.6, z: mid(from.z) };
       check(Math.hypot(a.x - b.x, a.z - b.z) > 1.5 * CELL || !world.sees(a, b), `${name}: guard ${i + 1} doesn't start next to checkpoint ${opened}`);
+      check(g.path.every((p) => rooms.room(p.x, p.z) === rooms.room(g.path[0].x, g.path[0].z)), `${name}: guard ${i + 1} stays in one room`);
+    });
+    // A terminal only opens once nobody is watching: one guard at most, and a camera that can be hacked from the doorway.
+    const awake = level.guards.filter((g) => !(g.leavesAfter && opened >= g.leavesAfter) && rooms.room(g.path[0].x, g.path[0].z) === opened);
+    check(awake.length <= 1, `${name}: one guard at most in room ${opened}`);
+    level.cameras.forEach((c, i) => {
+      if (rooms.room(c.x, c.z) !== opened) return;
+      check(world.sees({ x: mid(from.x), y: 1.62, z: mid(from.z) }, { x: mid(c.x) + Math.sin(c.yaw) * 0.7, y: 2.85, z: mid(c.z) + Math.cos(c.yaw) * 0.7 }), `${name}: camera ${i + 1} can be seen from the doorway`);
+      const program = programFor(name, i);
+      check(program && program.check({}, program.code) === "blank" && /\.\.\./.test(program.code), `${name}: camera ${i + 1} has a program with blanks`);
     });
   }
   for (const c of [...level.cameras, ...level.lamps]) check(!"#po".includes(new World(level).at(c.x, c.z)), `${name}: camera or lamp at ${c.x},${c.z} isn't in a wall`);

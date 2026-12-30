@@ -16,13 +16,14 @@ export type Pose = "walk" | "talk" | "show" | "point" | "hack";
 export type Person = {
   root: THREE.Group; head: THREE.Group; hand: THREE.Group; // hand: the left one, free to hold a card
   mouth: Mouth; // set it while they speak (sound.ts), and the lips follow
+  down: { k: number }; // 0 on their feet, 1 fast asleep on the floor, lying on their left side
   walk(phase: number, amount: number, pose?: Pose, clock?: number): void;
 };
 
 // ---------------------------------------------------------------- real people
 
 type Move = { from: number; n: number; place?: number[][] }; // which pictures of the movement table; place: where the hips are
-type Extras = { bones: string[]; moves: Record<"walk" | "idle" | "talk" | "show" | "point" | "hack", Move>; turns: string; hand: number[]; torch?: number[]; screen?: number[] };
+type Extras = { bones: string[]; moves: Record<"walk" | "idle" | "talk" | "show" | "point" | "hack", Move> & { sleep?: Move }; turns: string; hand: number[]; torch?: number[]; screen?: number[] };
 type Model = {
   scene: THREE.Object3D; bones: string[]; moves: Extras["moves"]; turns: Float32Array; // turns: four numbers per bone, picture after picture
   material: THREE.MeshStandardMaterial; dressed: Map<number, THREE.Material>;
@@ -149,6 +150,7 @@ function torch() {
     new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.25 }),
   );
   const glass = new THREE.Mesh(new THREE.CircleGeometry(0.0225, 20).rotateY(Math.PI), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff2c9).multiplyScalar(1.6) }));
+  glass.name = "glass";
   return new THREE.Group().add(body, glass);
 }
 
@@ -191,13 +193,16 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
   const nod = new THREE.Quaternion();
   const face = m.face.map((f) => ({ ...f, o: body.getObjectByName(f.name)! }));
   const lips = { open: 0, wide: 0, round: 0 };
+  const down = { k: 0 };
+  const glass = body.getObjectByName("glass"); // the torch goes out with him
   let blink = 2 + i;
+  const nap = new THREE.Vector3();
   /** Lips, eyelids and brows, in millimetres from where they rest. */
   const mimic = (mouth: Mouth, clock: number) => {
     for (const n of ["open", "wide", "round"] as const) lips[n] += (Math.min(1, mouth[n]) - lips[n]) * (mouth[n] > lips[n] ? 0.6 : 0.35);
     const { open: a, wide: e, round: u } = lips;
     if (clock > blink + 0.16) blink = clock + 1.6 + ((i * 7 + clock * 13) % 3.4);
-    const shut = clock > blink ? Math.sin(((clock - blink) / 0.16) * Math.PI) : 0;
+    const shut = Math.max(clock > blink ? Math.sin(((clock - blink) / 0.16) * Math.PI) : 0, Math.min(1, down.k * 5));
     for (const f of face) {
       const n = f.name;
       let [side, up, ahead] = [0, 0, 0];
@@ -242,6 +247,7 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
     head,
     hand,
     mouth,
+    down,
     walk(phase, amount, pose = "walk", clock = 0) {
       const a = Math.max(0, Math.min(1, amount));
       const s = pick(now, moves.idle, (clock + i * 2.9) / IDLE_SECS);
@@ -263,6 +269,19 @@ function realPerson(m: Model, i: number, color: number, agent: boolean): Person 
           mix(now, held, k, part);
         }
         if (last === "hack") mix(now, want, k, m.up);
+      }
+      if (glass) glass.visible = down.k < 0.3;
+      if (down.k > 0 && moves.sleep) {
+        // Straight from whatever he was doing into the fall. At the end he breathes.
+        const { from, n: many } = moves.sleep;
+        const breath = down.k >= 1 ? 0.25 + 0.25 * Math.sin(clock * 1.3 + i) : 0;
+        const f = Math.min(down.k * (many - 1), many - 1) - breath;
+        const one = Math.min(many - 2, Math.max(0, Math.floor(f)));
+        const t = f - one;
+        for (let j = 0; j < size; j++) want[j] = turns[(from + one) * size + j] * (1 - t) + turns[(from + one + 1) * size + j] * t;
+        const share = Math.min(1, down.k * 6);
+        mix(now, want, share);
+        bones[0].position.lerp(nap.set(...([0, 1, 2].map((x) => moves.sleep!.place![one][x] * (1 - t) + moves.sleep!.place![one + 1][x] * t) as [number, number, number])), share);
       }
       for (let n = 0; n < bones.length; n++) bones[n].quaternion.fromArray(now, n * 4);
       const open = mimic(mouth, clock);
@@ -317,6 +336,8 @@ function simplePerson(i: number, uniforms: number[], agent: boolean): Person {
   const brass = mat(0xd8a640, 0.35, 0.8);
   const hair = mat([0x1a120c, 0x3a2614, 0x0d0d0f][i % 3], 0.9);
   const root = new THREE.Group();
+  root.rotation.order = "YXZ";
+  const down = { k: 0 };
   const add = (parent: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, s?: [number, number, number]) => {
     const mesh = new THREE.Mesh(g, m);
     mesh.position.set(x, y, z);
@@ -419,7 +440,9 @@ function simplePerson(i: number, uniforms: number[], agent: boolean): Person {
     head,
     hand,
     mouth: { open: 0, wide: 0, round: 0 }, // this one has painted lips
+    down,
     walk(phase, amount, pose = "walk", clock = 0) {
+      root.rotation.z = 1.5 * down.k ** 2;
       if (pose !== "walk") last = pose;
       k += ((pose === "walk" ? 0 : 1) - k) * 0.12;
       const s = Math.sin(phase);

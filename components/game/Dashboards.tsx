@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { useI18n } from "@/components/LangProvider.tsx";
 import { type Card, drawCard } from "@/lib/game/card.ts";
 import type { Facts } from "@/lib/game/python.ts";
-import { flightAt, IGNITION } from "@/lib/game/rocket.ts";
+import { CLIMB, flightAt, IGNITION } from "@/lib/game/rocket.ts";
 
 const Num = ({ children }: { children: React.ReactNode }) => <bdi dir="ltr" className="game-num">{children}</bdi>;
 
@@ -56,7 +56,7 @@ export function FlightDeck({ facts, flight, event }: { facts: Facts; flight: { t
   const now = flightAt(flight.t, stages);
   const n = (x: number, digits = 0) => x.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const path = useMemo(() => {
-    const at = (share: number) => `${(4 + share * 212).toFixed(1)},${(84 - share ** 1.6 * 74).toFixed(1)}`;
+    const at = (share: number) => `${(4 + share * 212).toFixed(1)},${(84 - (flightAt(IGNITION + share * CLIMB, 1).altitude / 408) * 74).toFixed(1)}`;
     return { all: Array.from({ length: 41 }, (_, i) => at(i / 40)).join(" "), at };
   }, []);
   const [x, y] = path.at(now.share).split(",");

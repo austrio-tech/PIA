@@ -64,9 +64,9 @@ export class Sound {
     o.stop(t + secs + 0.05);
   }
 
-  private hiss(freq: number, secs: number, vol: number) {
+  private hiss(freq: number, secs: number, vol: number, delay = 0) {
     if (!this.ctx || !this.out || !this.noise) return;
-    const t = this.ctx.currentTime;
+    const t = this.ctx.currentTime + delay;
     const s = this.ctx.createBufferSource();
     const f = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
@@ -83,6 +83,36 @@ export class Sound {
   step(loud: number) { this.hiss(320, 0.09, 0.3 * loud); }
   door() { this.hiss(900, 0.9, 0.35); this.tone(70, 130, 0.8, 0.25, "sawtooth"); }
   vault() { this.hiss(400, 2.2, 0.5); this.tone(40, 70, 2.2, 0.4, "sawtooth"); this.tone(900, 700, 0.12, 0.2, "square"); }
+  /** Seven steps going away, and a door far off: somebody has gone to lunch. Takes about 4 seconds. */
+  leaves() {
+    for (let i = 0; i < 7; i++) this.hiss(320 - i * 18, 0.1, 0.5 * (0.08 / 0.5) ** (i / 6), i * 0.45);
+    this.hiss(500, 0.7, 0.07, 3.3);
+    this.tone(70, 110, 0.6, 0.05, "sawtooth", 3.3);
+  }
+  /** The big switch of a whole building. */
+  blackout() { this.hiss(700, 0.16, 0.5); this.tone(120, 36, 0.35, 0.4, "square"); this.hiss(220, 1, 0.25, 0.05); }
+  /** One slow breath of somebody who sleeps. */
+  breath() {
+    if (!this.ctx || !this.out || !this.noise) return;
+    for (const [from, secs, freq, vol] of [[0, 0.5, 520, 0.07], [0.6, 0.7, 340, 0.1]]) {
+      const t = this.ctx.currentTime + from;
+      const [s, f, g] = [this.ctx.createBufferSource(), this.ctx.createBiquadFilter(), this.ctx.createGain()];
+      s.buffer = this.noise;
+      s.loop = true;
+      f.type = "bandpass";
+      f.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol, t + secs * 0.45);
+      g.gain.linearRampToValueAtTime(0.0001, t + secs);
+      s.connect(f).connect(g).connect(this.out);
+      s.start(t);
+      s.stop(t + secs);
+    }
+  }
+  /** A heavy part comes to rest, behind glass. */
+  settle() { this.tone(120, 38, 0.45, 0.28, "square"); this.hiss(900, 0.4, 0.3); }
+  /** Something from outside knocks, twice. */
+  signal() { for (const d of [0, 0.2]) this.tone(1320, 1320, 0.09, 0.14, "square", d); }
   laser() { this.tone(1400, 90, 0.7, 0.2, "sawtooth"); }
   print() { this.tone(210, 190, 0.09, 0.09, "square"); this.hiss(2600, 0.1, 0.16); }
   beep() { this.tone(880, 880, 0.12, 0.16, "square"); }
@@ -145,6 +175,12 @@ export class Sound {
   }
   private speaker: GainNode | null = null;
 
+  /** How far the voice is, 0..1. null: nobody speaks, or the clip can't be played. */
+  spoken(): number | null {
+    const v = this.voice;
+    return v && v.duration > 0 && !v.paused ? v.currentTime / v.duration : null;
+  }
+
   /** The mouth of whoever is speaking, from the sound itself. */
   mouth(): Mouth {
     const now = performance.now();
@@ -179,6 +215,12 @@ export class Sound {
   good() { [523, 659, 784].forEach((f, i) => this.tone(f, f, 0.22, 0.2, "triangle", i * 0.09)); }
   bad() { this.tone(200, 140, 0.25, 0.18, "square"); }
   use() { this.tone(660, 990, 0.09, 0.12, "triangle"); }
+  /** The sleep patch goes on. */
+  patch() { this.hiss(2400, 0.22, 0.22); this.tone(520, 180, 0.3, 0.08, "sine", 0.05); }
+  /** Somebody sinks to the floor: knees first, then the rest. */
+  fall() { this.hiss(260, 0.18, 0.55); this.tone(95, 48, 0.2, 0.3); }
+  /** A tape winds itself into place. */
+  tape() { this.hiss(3000, 0.5, 0.08); this.tone(300, 1500, 0.45, 0.06, "sawtooth"); this.tone(1200, 1200, 0.06, 0.12, "square", 0.5); }
   notice() { this.tone(440, 620, 0.16, 0.2, "triangle"); }
   caught() { [0, 0.22, 0.44].forEach((d) => this.tone(740, 480, 0.2, 0.25, "square", d)); }
 

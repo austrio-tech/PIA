@@ -101,10 +101,15 @@ download. It opens `/play/<slug>`: a first-person stealth game. The agent sneaks
 the real `main.py`, and the door opens. The last console runs `main.py`, plays the ending and logs the mission. No shooting.
 
 - **Mission 01** is a vault building, and training. Lock 1 prints the agent's own card (**I** shows it again). When caught, the agent shows
-  the card and gets a warning. The ending replays the break-in on security cameras, then the vault opens.
-- **Mission 02** is a launch complex around a silo (`o` on the map). Each station that says GO adds its part to a 3D rocket with the student's
+  the card and gets a warning. The ending replays the break-in on security cameras, then the vault opens and
+  the picture the student unsealed (ACCESS GRANTED) comes out of the wall as a framed painting.
+- **Mission 02** is a launch base that enemy soldiers have taken, so that the satellite never flies. It is built around a silo (`o` on the map). Each station that says GO adds its part to a 3D rocket with the student's
   own rocket name on it. The ending is the countdown, the flight to orbit (keys 1, 2 and 3 change the camera),
-  and a satellite that comes out and unfolds its solar wings (`satellite.ts`).
+  and a satellite that comes out and unfolds its solar wings (`satellite.ts`), while the rocket backs away from it.
+- **Guards** are put to sleep: crouch, get right behind one, **E** (`chance()` in `engine.ts`, `putToSleep()` in `films.ts`). Nobody is hurt, and he sleeps until the end.
+- **Cameras** are hacked: look at one from a doorway, **E**, and finish its small Python program on the arm screen (`camera.ts`, `CameraHack.tsx`). Then it plays a tape
+  of the empty room. The numbers are new each time; it has nothing to do with `main.py`, the points or the debrief code.
+- **No code while somebody is watching:** a terminal or door lock only opens when the guard in that room sleeps and its camera plays a tape. A catch doesn't undo either.
 - **Locks** are a terminal on a desk, or (`wrist: true`) the door itself, hacked with the screen on the agent's arm. Both are the same `Terminal.tsx`.
 - **HQ's radio:** only the player hears it. HQ explains the mission at the start and what waits in each next room; the agent answers. Subtitles always, **R** repeats.
   The words are in `lib/i18n/radio.en.ts` and `radio.ar.ts` (line n plays when n locks are open).
@@ -112,6 +117,8 @@ the real `main.py`, and the door opens. The last console runs `main.py`, plays t
   hear running, and on Hard no arrow. The Python, the tests and the points are the same.
 - **Lights out:** PIA cuts the building's lights before the agent goes in, so guards need torches and the agent wears green night vision (**N** takes it off).
   When someone is caught, and in the endings, the lights come on. `night.ts` is the picture, `lights()` in `engine.ts` the switch.
+- **Short films** play once, in phase "hack": the lights going out at a new mission (`lightsOut()`), and what a solved lock did (`reveal()`: the rocket part or wires, then the door). Progress is
+  saved first. They never run after a catch, a pause or a reload. The picture shakes at lift-off, unless the computer asks for less motion.
 - **Faces:** a guard's lips follow the sound of the voice clip while it plays (`mouth()` in `sound.ts`, `mimic()` in `people.ts`), in any language. A new clip needs no extra work.
 - The endings show no terminal text: dashboards show the student's own values from `main.py`. **Skip** works.
 - **Caught** = back to the entrance of the room the agent is in. Code and open doors are kept.
@@ -130,7 +137,7 @@ Files in `lib/game/`:
 - `films.ts` the scenes that play by themselves: card printer, card checks, both endings. They send **cues** (`print`, `speak`, `shot`,
   `liftoff`, `orbit`...); `PlayMission.tsx` listens and adds the voice, the words and the dashboards (`Dashboards.tsx`).
 - `look.ts` effects and quality; `night.ts` night vision; `haze.ts` hot air; `textures.ts` surfaces (photographs in `public/game/look`, CC0); `people.ts`, `rocket.ts`, `satellite.ts`,
-  `sky.ts` (the flight's world), `card.ts` (the card and the boards on the big screen), `sound.ts`.
+  `sky.ts` (land, sea, clouds, the Earth's curve: one picture from the ground to orbit), `site.ts` (the launch base outside), `dress.ts` (pipes, ducts, cabinets, signs in the rooms), `contact.ts` (soft dark rims where things stand on the floor), `card.ts` (the card and the boards on the big screen), `sound.ts`.
 - `wrist.ts` the agent's arm and its small screen, in 3D; the screen with the code on it is HTML (`wrist.css`).
 - `python.ts` talks to the worker in `public/game/`, where `kit.py` runs the tests and `main.py`; `mainFile.ts` cuts `main.py` into locks.
 
@@ -142,8 +149,8 @@ To add a level:
 3. Give it an ending: a film in `films.ts`, its dashboards, and a branch in `finale()` in `PlayMission.tsx`. Today a level with a `rocket` flies, and
    any other level gets mission 01's break-in, which only fits that map.
 4. What only shows up later needs its shaders built early (`warm()` in `engine.ts`), or the game freezes for seconds the first time.
-5. Doorways are safe spots. Keep every room crossable within about 12 seconds of arriving.
-6. Run `npm run check:game` (rooms reachable, light stays in its room, a door and a terminal for every lock).
+5. Doorways are safe spots. One guard at most in a room, and not in every room. Each camera needs a program in `camera.ts`, with only what the student knows by then.
+6. Run `npm run check:game` (rooms reachable, light stays in its room, a door and a terminal for every lock, one guard a room, cameras hackable).
 
 ## Email (Google Apps Script)
 

@@ -1,14 +1,20 @@
 // The page's side of public/game/python-worker.mjs: start Python, check main.py with the mission's own tests, and run it for the ending.
 
+import type { Values } from "./camera.ts";
+
 export type TestResult = { name: string; outcome: "passed" | "failed" | "skipped"; message: string };
 export type CheckResult = { tests: TestResult[]; printed: string; stopped: boolean; code: string | null; facts: Facts };
 /** The student's own values, by name, as text. They never leave the browser. */
 export type Facts = Record<string, string>;
 export type Ending = { facts: Facts; picture: string[]; poll: { name: string; go: boolean; note: string }[] };
 
+/** What a camera's own little program (camera.ts) left behind. */
+export type Ran = { values: Values; error: string; stopped: boolean; printed: string };
+
 const CHECK_LIMIT_S = 10; // a whole test run, before Python is interrupted
 const GRACE_MS = 3000; // after that, the worker is thrown away and started again
 
+type Job = "check" | "ending" | "program";
 type Waiting = { id: number; resolve: (r: unknown) => void; reject: (e: Error) => void };
 
 export class PythonRunner {
@@ -88,7 +94,7 @@ export class PythonRunner {
     this.start();
   }
 
-  private async ask<T>(m: { type: "check" | "ending"; main: string }): Promise<T> {
+  private async ask<T>(m: { type: Job; main: string }): Promise<T> {
     await this.ready;
     if (this.waiting) throw new Error("busy");
     const id = this.nextId++;
@@ -101,8 +107,10 @@ export class PythonRunner {
   check = (main: string) => this.run<CheckResult>("check", main);
   /** Runs `python main.py` and says what came out of it. */
   ending = (main: string) => this.run<Ending>("ending", main);
+  /** Any small program. */
+  program = async (code: string) => ({ values: {}, error: "", printed: "", ...(await this.run<Partial<Ran> & { stopped: boolean }>("program", code)) }) as Ran;
 
-  private async run<T>(type: "check" | "ending", main: string): Promise<T> {
+  private async run<T>(type: Job, main: string): Promise<T> {
     const answer = this.ask<T>({ type, main });
     await this.ready;
     clearTimeout(this.cap);
